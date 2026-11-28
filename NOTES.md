@@ -2780,3 +2780,15 @@ weight contribution in the 12-step output; the other seven receive only the bias
 one. Both use tenths, which F32 generally rounds. Across all seven cases the native CPU and forced CUDA probes
 emitted identical bits for all 544 values (output, input gradient, seeded parameter gradients and SGD update).
 Against PyTorch the largest difference used 0.0265 of the existing tolerance on the stride-4 case.
+
+The probe now also checks the rest of the layer contract for every case, plus a "stack" case: the overlap layer in
+`Seq` with a stride-2, no-bias layer (4 -> 6 -> 11 time steps). Each layer stores its parameters at offset 3 of an
+array of sentinels (cell i holds 1000 + i), with three sentinels before and two after them, and loads them back from
+there into zeros. Store and load copy bits, so the check is exact equality, not the tolerance. Both return offset
+3 + count, and the sentinels stay unchanged; the stack writes its second layer where the first one ends. Each layer
+then trains for three `Train.step`s under momentum (lr 0.01, mu 0.9) and under Adam (lr 0.01), with MSE against a
+fixed target, starting from a nonzero gradient. I compared the parameters, the moments, Adam's 1 - b^t, the losses
+and the zeroed gradient after every step against `torch.optim`. The twin also fails if any parameter's gradient is
+zero at any step. All 4,326 printed values passed; the largest difference used 0.157 of the tolerance (momentum, the stack).
+The native CPU and forced CUDA probes again emitted identical bits. As a sanity check, I changed the twin to expect
+offset 2, mu 0.85, Adam b1 0.85 or b2 0.99, or no seeded gradient; each of those versions failed.
