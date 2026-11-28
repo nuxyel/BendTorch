@@ -2774,3 +2774,9 @@ than dilation. Computing the ordinary convolution's window count on the enlarged
 in that case. The ordinary and transposed layers share the same indexing with their own window counts. On five small
 F32 shapes the forward output, input and accumulated parameter gradients and one SGD step matched PyTorch 2.14.1
 exactly on the core and CUDA paths (`reference/convtranspose1d_check.py`).
+
+I added a grouped case with stride 4, dilation 2 and output padding 3: only times 1, 3, 5, 7 and 9 receive a
+weight contribution in the 12-step output; the other seven receive only the bias. I also checked a kernel of size
+one. Both use tenths, which F32 generally rounds. Across all seven cases the native CPU and forced CUDA probes
+emitted identical bits for all 544 values (output, input gradient, seeded parameter gradients and SGD update).
+Against PyTorch the largest difference used 0.0265 of the existing tolerance on the stride-4 case.

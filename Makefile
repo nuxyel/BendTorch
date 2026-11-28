@@ -220,6 +220,11 @@ gpu-convtranspose1d: cuda-toolkit
 	CUDA_HOME=$(CUDA_HOME) LD_LIBRARY_PATH=$(CUDA_LIB) bend .scratch/convtranspose1d_cuda.bend -o .scratch/convtranspose1d_cuda
 	ldd .scratch/convtranspose1d_cuda | grep -q libnvrtc
 	LD_LIBRARY_PATH=$(CUDA_LIB) $(PY) reference/convtranspose1d_check.py .scratch/convtranspose1d_cuda +RTS --gpu on -RTS
+	# Compare the serialized F32 bit patterns directly, not just each lane against the oracle's tolerance.
+	env -u CUDA_HOME bend demo/convtranspose1d_probe.bend -o .scratch/convtranspose1d_host
+	.scratch/convtranspose1d_host +RTS --gpu off -RTS > .scratch/convtranspose1d_host.words
+	LD_LIBRARY_PATH=$(CUDA_LIB) .scratch/convtranspose1d_cuda +RTS --gpu on -RTS > .scratch/convtranspose1d_cuda.words
+	cmp .scratch/convtranspose1d_host.words .scratch/convtranspose1d_cuda.words && echo "ConvTranspose1d: CPU and forced CUDA give identical F32 bits"
 
 gpu: gpu-convtranspose1d  ## torch/gpu.bend on the GPU (needs a CUDA toolkit in CUDA_HOME): its bits, gradient accumulation over its layers, then MNIST, the tiny Llama and the SmolLM2-sized block on the GPU against PyTorch
 	mkdir -p .scratch

@@ -6,37 +6,39 @@ import torch.nn.functional as F
 
 from oracle import close, run
 
-# name, batch, input time, groups, channels per group (in, out), K, padding, stride, dilation, output_padding, bias
+# name, batch, input time, groups, channels per group (in, out), K, padding, stride, dilation, output_padding, bias, value divisor
 CASES = (
-    ("overlap", 2, 4, 1, 2, 3, 3, 0, 1, 1, 0, True),
-    ("grouped", 2, 3, 2, 2, 3, 4, 2, 2, 1, 1, False),
-    ("depthwise", 1, 4, 3, 1, 1, 3, 1, 2, 1, 1, True),
-    ("dilated", 1, 3, 1, 2, 1, 3, 1, 1, 3, 2, False),  # output_padding >= stride but < dilation
-    ("single", 1, 1, 1, 1, 2, 3, 1, 1, 1, 0, True),  # a single output cell, only the center tap contributes
+    ("overlap", 2, 4, 1, 2, 3, 3, 0, 1, 1, 0, True, 8),
+    ("grouped", 2, 3, 2, 2, 3, 4, 2, 2, 1, 1, False, 8),
+    ("depthwise", 1, 4, 3, 1, 1, 3, 1, 2, 1, 1, True, 8),
+    ("dilated", 1, 3, 1, 2, 1, 3, 1, 1, 3, 2, False, 8),  # output_padding >= stride but < dilation
+    ("single", 1, 1, 1, 1, 2, 3, 1, 1, 1, 0, True, 8),  # a single output cell, only the center tap contributes
+    ("holes", 2, 3, 2, 1, 2, 2, 1, 4, 2, 3, True, 10),  # both cropped and bias-only time cells
+    ("point", 1, 4, 1, 3, 2, 1, 0, 1, 1, 0, False, 10),
 )
 
 
-def vals(size, start):
-    return ((torch.arange(start, start + size) * 7 % 31 - 15).float() / 8)
+def vals(size, start, den):
+    return ((torch.arange(start, start + size) * 7 % 31 - 15).float() / den)
 
 
 def main():
     torch.set_num_threads(1)
     got = run(*sys.argv[1:])
     failures = []
-    for name, n, t, g, cig, cog, k, p, s, d, op, bias in CASES:
+    for name, n, t, g, cig, cog, k, p, s, d, op, bias, den in CASES:
         ci, co = g * cig, g * cog
         nw = ci * cog * k
-        x = vals(n * t * ci, 0).reshape(n, t, ci).requires_grad_()
-        w = vals(nw, 5).reshape(ci, cog, k).requires_grad_()
-        b = vals(co, 5 + nw).requires_grad_() if bias else None
+        x = vals(n * t * ci, 0, den).reshape(n, t, ci).requires_grad_()
+        w = vals(nw, 5, den).reshape(ci, cog, k).requires_grad_()
+        b = vals(co, 5 + nw, den).requires_grad_() if bias else None
         y = F.conv_transpose1d(x.transpose(1, 2), w, b, stride=s, padding=p,
                                output_padding=op, groups=g, dilation=d).transpose(1, 2)
-        dy = vals(y.numel(), 9).reshape_as(y)
+        dy = vals(y.numel(), 9, den).reshape_as(y)
         # Preload PyTorch's gradients too, not just the expected answer after backward.
-        w.grad = vals(nw, 17).reshape_as(w)
+        w.grad = vals(nw, 17, den).reshape_as(w)
         if bias:
-            b.grad = vals(co, 17 + nw)
+            b.grad = vals(co, 17 + nw, den)
         y.backward(dy)
         params = [w, b] if bias else [w]
         step = torch.optim.SGD(params, lr=0.125)
