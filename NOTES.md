@@ -2766,3 +2766,11 @@ runs it after the merge, and `docs/limitations.md` says so.
 - The Sunday full run on 2026-11-22 was cancelled at its 90-minute `timeout-minutes`, in the JavaScript lane, but the
   time went to the mutants: 73 minutes for 219, against 53 for 212 a week before (the whole run took 67). With
   Conv1d's eleven the full run would pass 90 again, so the limit is now 150.
+
+## 2026-11-28: grouped ConvTranspose1d
+
+The transposed layer takes one window per input time step, including when `output_padding >= stride` but is smaller
+than dilation. Computing the ordinary convolution's window count on the enlarged output would give too many windows
+in that case. The ordinary and transposed layers share the same indexing with their own window counts. On five small
+F32 shapes the forward output, input and accumulated parameter gradients and one SGD step matched PyTorch 2.14.1
+exactly on the core and CUDA paths (`reference/convtranspose1d_check.py`).

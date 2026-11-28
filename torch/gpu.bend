@@ -2167,11 +2167,10 @@ def MaxPool2d(+n: Nat, +c: Nat, +hs: Nat, +ws: Nat, +k: Nat, +s1: Nat) -> T.Laye
 type EIC1 is Data:
   EIC1{n: U32, t: U32, g: U32, cg: U32, k: U32, p: U32, s: U32, d: U32, ek: U32, ot: U32, m: U32, cgk: U32}
 
-def eic1(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat) -> EIC1:
+def eic1(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat) -> EIC1:
   +k = Nat.add(1n, k1)
   +d = Nat.add(1n, d1)
   +ek = T.c1eff(k1, d1)
-  +ot = T.ocount(t, p, ek, s)
   EIC1{U32.from_nat(n), U32.from_nat(t), U32.from_nat(g), U32.from_nat(cg), U32.from_nat(k), U32.from_nat(p), U32.from_nat(s), U32.from_nat(d), U32.from_nat(ek), U32.from_nat(ot), U32.from_nat(Nat.mul(n, ot)), U32.from_nat(Nat.mul(cg, k))}
 
 def eic1_n(+cfg: EIC1) -> U32:
@@ -2204,15 +2203,18 @@ def i2c1_loop(k: Nat, +e: U32, +l: U32, +cfg: EIC1, st: CIC) -> CIC:
 def lf_i2c1(+t: U32, +l: U32, +cfg: EIC1, x1: Array<F32>, x2: Array<F32>, x3: Array<F32>, x4: Array<F32>, o: Array<F32>) -> Array<F32>:
   cic_o(i2c1_loop(TG.share(t, eic1_n(cfg), l), t, l, cfg, CIC{x1, o}))
 
-def i2c1_fin(-n: Nat, -t: Nat, -g: Nat, -cg: Nat, -k1: Nat, -p: Nat, -s: Nat, -d1: Nat, r: TG.R1) -> TA.Mat<Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+def i2c1_fin(-n: Nat, -ot: Nat, -g: Nat, -cg: Nat, -k1: Nat, r: TG.R1) -> TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>:
   match r:
     case TG.R1{x1, x2, x3, x4, a}: TA.Mat{a}
 
-def im2col1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+def im2col1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>:
   match x:
     case TA.Mat{arr}:
-      +tot = Nat.mul(Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1)))
-      i2c1_fin(n, t, g, cg, k1, p, s, d1, TG.run1_new(~EIC1, ~lf_i2c1, TG.depth(tot), eic1(n, t, g, cg, k1, p, s, d1), arr, nn(Unit{}), nn(Unit{}), nn(Unit{}), TA.cap_depth(tot)))
+      +tot = Nat.mul(Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1)))
+      i2c1_fin(n, ot, g, cg, k1, TG.run1_new(~EIC1, ~lf_i2c1, TG.depth(tot), eic1(ot, n, t, g, cg, k1, p, s, d1), arr, nn(Unit{}), nn(Unit{}), nn(Unit{}), TA.cap_depth(tot)))
+
+def im2col1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+  im2col1d_windows(T.ocount(t, p, T.c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, x)
 
 # col2im1d on device: for input cell (b, ix, gr, lc), scan ox in [ox0 .. ox0 + ek - 1] in strictly increasing order
 def gi1_scan(k: Nat, +q: U32, +ox0: U32, +ix: U32, +b: U32, +gr: U32, +lc: U32, +cfg: EIC1, r: GIS) -> GIS:
@@ -2259,11 +2261,14 @@ def gi1_fin(-n: Nat, -t: Nat, -g: Nat, -cg: Nat, r: TG.R1) -> TA.Mat<Nat.mul(n, 
   match r:
     case TG.R1{x1, x2, x3, x4, a}: TA.Mat{a}
 
-def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+def col2im1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
   match dp:
     case TA.Mat{arr}:
       +sz = Nat.mul(Nat.mul(n, t), Nat.mul(g, cg))
-      gi1_fin(n, t, g, cg, TG.run1_new(~EIC1, ~lf_gi1, TG.depth(sz), eic1(n, t, g, cg, k1, p, s, d1), arr, nn(Unit{}), nn(Unit{}), nn(Unit{}), TA.cap_depth(sz)))
+      gi1_fin(n, t, g, cg, TG.run1_new(~EIC1, ~lf_gi1, TG.depth(sz), eic1(ot, n, t, g, cg, k1, p, s, d1), arr, nn(Unit{}), nn(Unit{}), nn(Unit{}), TA.cap_depth(sz)))
+
+def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, T.ocount(t, p, T.c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+  col2im1d_windows(T.ocount(t, p, T.c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, dp)
 
 # Grouped forward and backward kernels on device
 type EC1G is Data:
@@ -2444,6 +2449,52 @@ def Conv1d(+n: Nat, +g1: Nat, +cg: Nat, +cog: Nat, +k1: Nat, +ts: Nat, +p: Nat, 
     prm => xs => off => T.lin_load(T.c1k(cg, k1), T.c1ch(g1, cog), prm, xs, off),
     prm => xs => off => T.lin_store(T.c1k(cg, k1), T.c1ch(g1, cog), prm, xs, off),
     u => U32.from_nat(Nat.mul(T.c1ch(g1, cog), Nat.add(1n, T.c1k(cg, k1))))}
+
+# ConvTranspose1d uses the same grouped-product bangs as Conv1d, with its windows counted by the input length.
+def ct1_s3(z: TG.R1) -> T.C1S3:
+  match z:
+    case TG.R1{x, w, x3, x4, out}: T.C1S3{x, w, out}
+
+def ct1_expand(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, w: TA.Mat<Nat.mul(g, cig), cok>) -> T.C1S3:
+  match x w:
+    case TA.Mat{xa} TA.Mat{wa}:
+      +total = Nat.mul(Nat.mul(g, m), cok)
+      ct1_s3(TG.run1_new(~EC1G, ~lf_c1dp, TG.depth(total), ec1g(m, g, cok, cig), xa, wa, nn(Unit{}), nn(Unit{}), TA.cap_depth(total)))
+
+def ct1_dw(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, dw: TA.Mat<Nat.mul(g, cig), cok>,
+  z: T.Fwd<T.Lin<cok, Nat.mul(g, cig)>, TA.Mat<m, Nat.mul(g, cig)>, TA.Mat<Nat.mul(g, m), cok>>) -> T.Bwd<TA.Mat<Nat.mul(g, cig), cok>, TA.Mat<m, Nat.mul(g, cig)>>:
+  match x dw z:
+    case TA.Mat{xa} TA.Mat{gw} T.Fwd{T.Lin{w, zero}, dx, TA.Mat{patches}}:
+      +ci = Nat.mul(g, cig)
+      +size = Nat.mul(ci, cok)
+      T.ct1_dw_fin(m, ci, cok, w, dx, ct1_s3(TG.run1_new(~EC1G, ~lf_c1dw, TG.depth(size), ec1g(m, g, cok, cig),
+        xa, patches, gw, nn(Unit{}), TA.cap_depth(size))))
+
+def ConvTranspose1dNB(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == T.ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> T.CT1NB(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, T.ct1out(t1, k1, p, s1, d1, op)), T.c1ch(g1, cig), T.c1ch(g1, cog), T.c1k(cog, k1)):
+  +g = Nat.add(1n, g1)
+  +t = Nat.add(1n, t1)
+  +m = Nat.mul(n, t)
+  +ot = T.ct1out(t1, k1, p, s1, d1, op)
+  +rows = Nat.mul(n, ot)
+  +ci = T.c1ch(g1, cig)
+  +co = T.c1ch(g1, cog)
+  +cok = T.c1k(cog, k1)
+  +s = Nat.add(1n, s1)
+  T.ct1_matrix(ci, cok, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<m, ci>,
+    w => x => T.ct1_fold(m, ci, cok, Nat.mul(g, m), rows, co,
+      patches => col2im1d_windows(t, n, ot, g, cog, k1, p, s, d1, patches), ct1_expand(m, g, cig, cok, x, w)),
+    w => x => dy => dw => ct1_dw(m, g, cig, cok, x, dw, c1_fwd(m, g, cok, cig, T.Lin{w, TA.Mat.zeros(1n, ci)},
+      im2col1d_windows(t, n, ot, g, cog, k1, p, s, d1, dy))),
+    opt => w => dw => st => mat_step(ci, cok, opt, w, dw, st))
+
+def ConvTranspose1d(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == T.ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> T.CT1(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, T.ct1out(t1, k1, p, s1, d1, op)), T.c1ch(g1, cig), T.c1ch(g1, cog), T.c1k(cog, k1)):
+  +co = T.c1ch(g1, cog)
+  T.ct1_with_bias(Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, T.ct1out(t1, k1, p, s1, d1, op)), T.c1ch(g1, cig), co, T.c1k(cog, k1),
+    ConvTranspose1dNB(n, g1, cig, cog, k1, t1, p, s1, d1, op, e), opt => b => db => st => mat_step(1n, co, opt, b, db, st))
 
 # ---- main.bend's names for the same layers (#13) ----
 #

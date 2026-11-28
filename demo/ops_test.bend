@@ -107,6 +107,15 @@ def t_lnb(+dir: String) -> IO(Unit):
     w : TA.Mat<4n, 6n> <- ld(4n, 6n, dir, "linear_nb.w")
     check(~5n, ~6n, ~4n, ~TA.Mat<4n, 6n>, ~TA.Mat<5n, 6n>, ~T.LinearNB(5n, 6n, 4n, 1n), ~(+t => m => T.Mat.print(4n, 6n, t, m)), "linear_nb", w, x, dy)
 
+# Transpose convolution without bias, stride one, padded to keep the five input positions.
+def t_ct1nb(+dir: String) -> IO(Unit):
+  do IO<Unit>:
+    x : TA.Mat<5n, 2n> <- ld(5n, 2n, dir, "ct1nb.x")
+    w : TA.Mat<2n, 9n> <- ld(2n, 9n, dir, "ct1nb.w")
+    dy : TA.Mat<5n, 3n> <- ld(5n, 3n, dir, "ct1nb.dy")
+    check(~5n, ~2n, ~3n, ~TA.Mat<2n, 9n>, ~TA.Mat<5n, 2n>, ~T.ConvTranspose1dNB(1n, 0n, 2n, 3n, 2n, 4n, 1n, 0n, 0n, 0n, {==}),
+      ~(+t => m => T.Mat.print(2n, 9n, t, m)), "ct1nb", w, x, dy)
+
 # ---- composition: a SwiGLU MLP (down(silu(gate(x)) * up(x))) and a residual RMSNorm, both built from combinators ----
 
 def Gate() -> T.Layer<T.Two<TA.Mat<8n, 6n>, Unit>, TA.Mat<5n, 6n>, TA.Mat<5n, 8n>, T.Two<TA.Mat<5n, 6n>, TA.Mat<5n, 8n>>>:
@@ -344,6 +353,7 @@ def go(+dir: String) -> IO(Unit):
     t_rms(dir)
     t_ln(dir)
     t_lnb(dir)
+    t_ct1nb(dir)
     t_swiglu(dir)
     t_residual(dir)
     t_dropout(dir, "dropout0", 0)

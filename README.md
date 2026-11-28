@@ -6,8 +6,8 @@
   <a href="https://github.com/nuxyel/BendTorch/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nuxyel/BendTorch/ci.yml?branch=main&style=flat-square&label=ci&labelColor=4d4a44&color=7e9a5e" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b83b5?style=flat-square&labelColor=4d4a44" alt="MIT license"></a>
   <a href="https://bend-lang.com"><img src="https://img.shields.io/badge/Bend-2.0.40-8b83b5?style=flat-square&labelColor=4d4a44" alt="Bend 2.0.40"></a>
-  <img src="https://img.shields.io/badge/laws%20proved-55-7e9a5e?style=flat-square&labelColor=4d4a44" alt="55 laws proved">
-  <img src="https://img.shields.io/badge/planted%20bugs-230%2F230%20as%20expected-7e9a5e?style=flat-square&labelColor=4d4a44" alt="230 planted bugs, 230 as expected">
+  <img src="https://img.shields.io/badge/laws%20proved-56-7e9a5e?style=flat-square&labelColor=4d4a44" alt="56 laws proved">
+  <img src="https://img.shields.io/badge/planted%20bugs-233-7e9a5e?style=flat-square&labelColor=4d4a44" alt="233 planted bugs">
 </p>
 
 **BendTorch** trains neural networks in [Bend 2](https://bend-lang.com) with general pieces: layers with typed forward
@@ -88,13 +88,13 @@ them again with Bend's kernel proved in Lean, with no `@unsafe`, no `?TODO` and 
 explains each proof. The linear laws are about an exact model where numbers are `Nat`; the F32 code computes the same
 formulas and is tested, not proved, to do so.
 
-230 deliberate faults planted in the code and the specification (`scripts/mutate.py`) each behave as expected: 227
-are caught by a law or a test, and three survive by design, because they still compute the right result. One is right
+Of the 233 deliberate faults in the code and the specification (`scripts/mutate.py`), 230 are expected to be
+caught by a law or a test, and three survive by design, because they still compute the right result. One is right
 by accident (a one-cell array wraps every index to 0), and a bounds check catches the same fault; one only changes a
 GPU block size, and any block size that divides a row gives the same sum, bit for bit: the law `block_sum` proves it;
 the third lets packed AdamW write past n into cells that hold zeros and stay zero.
 
-<p align="center"><img src="docs/media/mutants.webp" alt="230 planted faults: 227 caught, 3 survive by design" width="80%"></p>
+<p align="center"><img src="docs/media/mutants.webp" alt="233 planted faults: 230 caught, 3 survive by design" width="80%"></p>
 
 ## 03 · It trains, and it computes what PyTorch computes
 
@@ -104,7 +104,7 @@ one or two F32 operations in PyTorch's order (relu, an embedding lookup, the MSE
 
 | | numbers compared | bit-identical | worst error, as a share of the tolerance |
 |---|---|---|---|
-| every layer, forward and backward, 10 seeds ([`test_ops.py`](reference/test_ops.py)) | 18,140 | 13,435 | 0.43 |
+| every layer, forward and backward, 10 seeds ([`test_ops.py`](reference/test_ops.py)) | 65,050 | 57,060 | 0.41 |
 | a 7-6-3 MLP: gradients, accumulation, 3 steps of SGD, momentum, Adam, Adam + L2, AdamW, 12 seeds ([`test_mlp.py`](reference/test_mlp.py)) | 6,588 | 4,219 | 0.06 |
 | the same MLP, a step over 4 micro-batches of 5 rows (`Train.accumulate`, `Train.flush`) against PyTorch's accumulated step: 3 steps of SGD, momentum, Adam, AdamW and AdamW with BF16 moments, 8 seeds ([`test_accum.py`](reference/test_accum.py)) | 6,578 | 3,494 | 0.04 |
 | the two-layer Llama: the loss and all 21 parameter gradients ([`test_tiny.py`](reference/test_tiny.py)) | 22,753 | 3,916 | 0.02 |
@@ -216,7 +216,7 @@ Linux x86_64, clang, Python 3.14, `curl`. The Python venv with PyTorch takes abo
 make setup   # Bend 2.0.40 (SHA256-checked), Lean 4.34.0, the Python venv of reference/; no sudo
 make data    # MNIST and Tiny Shakespeare into data/, the twins' initial weights and batches (seed 0)
 make check   # the laws (--verdict), the rejected programs, every layer, the MLP, MNIST, the Llama and a SmolLM2-sized block against PyTorch (~2 min)
-make mutate  # the 230 deliberate faults
+make mutate  # the 233 deliberate faults
 make bench   # BendTorch against PyTorch on MNIST, the tiny Llama and the block (~6 min)
 make check-js  # the same tests on the JavaScript build, run with Bun; the outputs must be the native build's bits
 ```
@@ -245,7 +245,7 @@ The full list, each with its measurement or reason, is in [`docs/limitations.md`
   `@unsafe` `Array.fork`, and loading uses a temporary foreign reader; the tests check they give `main.bend`'s bits.
 - **Slower than PyTorch** wherever products dominate, and on the GPU slower than 16 CPU threads at these sizes: most of a
   GPU step is the runtime (filling new arrays on one lane, a fixed cost between kernels), not the work.
-- **Two convolutions**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
+- **Convolutions**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
   `Lin<c·k·k, co>` so the optimizer step, the zero parameters and the checkpoints are the linear layers' own. It has a
   row law and a round-trip law at a 1 x 1 kernel; GroupNorm is in the CPU, parallel and GPU lanes, and full attention
   shipped in v1.3.0 ([#17](https://github.com/nuxyel/BendTorch/issues/17) closed). `RoPE2d`
@@ -253,7 +253,9 @@ The full list, each with its measurement or reason, is in [`docs/limitations.md`
   ([#19](https://github.com/nuxyel/BendTorch/issues/19)), came in 2.1.0, and `MaxPool2d`
   ([#42](https://github.com/nuxyel/BendTorch/pull/42)) is in the CPU and GPU lanes, without padding. `Conv1d`
   ([#45](https://github.com/nuxyel/BendTorch/pull/45)) is the same idea in one dimension, with groups, stride,
-  padding and dilation, in the CPU and GPU lanes, and its round trip is a law at any of them.
+  padding and dilation, in the CPU and GPU lanes, and its round trip is a law at any of them. For the opposite map,
+  [`ConvTranspose1d` and its no-bias form](torch/README.md#transposed-convolution-in-one-dimension) sum overlapping
+  patches to the requested output length. Both lanes train them with grouped PyTorch-layout weights.
 - **Matrices only**, F32 training (BF16 storage, int8 inference), one CUDA GPU; SmolLM2-1.7B trains in 32 GB only with AdamW's moments packed in BF16, at 24.1 GB of peak memory.
 
 ## Where things are

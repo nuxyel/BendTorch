@@ -2075,3 +2075,11 @@ def c1_window_from_ok(+i: Nat, +gr: Nat, +b: Nat, +ox: Nat, +t: Nat, +g: Nat, +c
       U32.from_nat(Nat.add(Nat.mul(Nat.add(Nat.mul(b, t), tx), Nat.mul(g, cg)), Nat.add(Nat.mul(gr, cg), lc))) : U32}
   Laws.conv1d_roundtrip_window(gr, b, ox, lc, kt, t, g, cg, k, p, s, d, c1_slack(i, k1, 0n), tx,
     c1_kt_lt(i, k1), Laws.conv1d_ok_pos_in(i, ox, t, k, p, s, d, ok))
+
+# Extract 2p < span from the constructor guard. Subtracting this smaller number and adding it back is exact.
+def Laws.convtranspose1d_length(n, cig, cog, t1, k1, p, s1, d1, op, e):
+  +span = T.ct1span(t1, k1, s1, d1, op)
+  +lt = Nat.is_lt(Nat.mul(2n, p), span)
+  +dims = T.ct1dims(n, cig, cog, s1, d1, op)
+  c1_lt_sub_add(Nat.mul(2n, p), span, Equal.sym(Bool, lt, True{},
+    c1_and_l(lt, dims, Equal.sym(Bool, True{}, Bool.and(lt, dims), e))))

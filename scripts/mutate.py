@@ -47,6 +47,7 @@ TILE = numeric("tile_probe", "tile_check.py")
 ROPE2 = numeric("rope2d_probe", "rope2d_check.py")
 CNB = numeric("conv2dnb_probe", "conv2dnb_check.py")
 MP = numeric("maxpool_probe", "maxpool_check.py")
+CT1 = numeric("convtranspose1d_probe", "convtranspose1d_check.py")
 CONV1 = numeric("conv1d_probe", "conv1d_check.py")
 
 
@@ -561,6 +562,15 @@ MUTANTS = [
     ("gpu col2im: the candidates along y start one row late", "torch/gpu.bend",
      "      gis_set(e, gi_qy(U32.to_nat(k), 0, oy0, ox0, iy, ix, b, ch, g, GIS{d, o, 0.0}))",
      "      gis_set(e, gi_qy(U32.to_nat(k), 1, oy0, ox0, iy, ix, b, ch, g, GIS{d, o, 0.0}))", GPUL, "caught"),
+    ("convtranspose1d: forward drops a border contribution", "torch/main.bend",
+     "patches => col2im1d_windows(t, n, ot, g, cog, k1, p, s, d1, patches)",
+     "patches => col2im1d_windows(t, n, ot, g, cog, k1, Nat.add(1n, p), s, d1, patches)", CT1, "caught"),
+    ("convtranspose1d: backward discards the incoming weight gradient", "torch/main.bend",
+     "U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, gw}",
+     "U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, zeros_a(Nat.mul(ci, cok))}", CT1, "caught"),
+    ("convtranspose1d: output padding ignored in the output extent (law)", "torch/main.bend",
+     "Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1)), op)",
+     "Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1))", laws, "caught"),
     ("conv1d: the gather reads the padding cells (no window check)", "torch/main.bend",
      "        p_rc(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)), arr,",
      "        p_rc(Nat.is_lt(gr, g), arr,", CONV1, "caught"),

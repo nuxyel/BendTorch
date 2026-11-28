@@ -680,3 +680,19 @@ law conv1d_ok_tx_in:
   for +d: Nat
   for ok: {T.p1_ok(i, ox, t, k, p, s, d) == True{} : Bool}
   {Nat.is_lt(T.p1_ix(i, ox, k, p, s, d), t) == True{} : Bool}
+
+# The constructor guard makes the two cropped borders fit strictly inside the untrimmed output.
+# Adding them back recovers (t-1)*stride + dilation*(k-1) + 1 + output_padding, with no Nat.sub truncation.
+law convtranspose1d_length:
+  for +n: Nat
+  for +cig: Nat
+  for +cog: Nat
+  for +t1: Nat
+  for +k1: Nat
+  for +p: Nat
+  for +s1: Nat
+  for +d1: Nat
+  for +op: Nat
+  for e: {True{} == T.ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}
+  {Nat.add(T.ct1out(t1, k1, p, s1, d1, op), Nat.mul(2n, p)) ==
+    Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), T.c1eff(k1, d1)), op) : Nat}

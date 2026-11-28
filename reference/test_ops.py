@@ -353,6 +353,9 @@ def case(binary: str, seed: int, failures: list[str], edge: str = "") -> tuple[f
         ref["groupnorm.dx"] = torch.where(m, 0.0, ref["groupnorm.dx"])
         ref["groupnorm.g.g"] = g1.grad
 
+    unary("ct1nb", lambda x, w: F.conv_transpose1d(x.T, w, padding=1).T,
+          x_shape=(5, 2), w=torch.randn(2, 3, 3, generator=g) * 0.25)
+
     with tempfile.TemporaryDirectory() as d:
         for name, t in files.items():
             write_f32(Path(d) / f"{name}.bin", t)

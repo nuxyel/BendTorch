@@ -3792,18 +3792,24 @@ def gather1d(+left: Nat, +j: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, 
         p_rc(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)), arr,
           p1_src(i, gr, b, ox, t, g, cg, k, p, s, d)), Con{v, acc})
 
-def im2col1d_n(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, arr: Array<F32>) -> List<&2, F32>:
+def im2col1d_n_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, arr: Array<F32>) -> List<&2, F32>:
   +k = Nat.add(1n, k1)
   +d = Nat.add(1n, d1)
-  +ot = ocount(t, p, c1eff(k1, d1), s)
   +cgk = Nat.mul(cg, k)
   gl_out(gather1d(Nat.mul(Nat.mul(g, Nat.mul(n, ot)), cgk), 0n, n, t, g, cg, k, p, s, d, ot, cgk,
     p_rc(Bool.and(Nat.is_lt(0n, g), p1_ok(0n, 0n, t, k, p, s, d)), arr, p1_src(0n, 0n, 0n, 0n, t, g, cg, k, p, s, d)), Nil{}))
 
-def im2col1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+# Conv1d's ordinary window count, also the subject of the im2col1d_rows law.
+def im2col1d_n(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, arr: Array<F32>) -> List<&2, F32>:
+  im2col1d_n_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, arr)
+
+def im2col1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>:
   match x:
     case TA.Mat{arr}:
-      TA.Mat.from_list(Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1)), im2col1d_n(n, t, g, cg, k1, p, s, d1, arr))
+      TA.Mat.from_list(Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1)), im2col1d_n_windows(ot, n, t, g, cg, k1, p, s, d1, arr))
+
+def im2col1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+  im2col1d_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, x)
 
 def c1_c2_go(+left: Nat, +j: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat, +ot: Nat, +m: Nat, +cgk: Nat, +total: Nat, dp: Array<F32> & F32, acc: Array<F32>) -> Array<F32>:
   match left dp:
@@ -3822,12 +3828,11 @@ def c1_c2_go(+left: Nat, +j: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, 
         add_if(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)),
           p1_src(i, gr, b, ox, t, g, cg, k, p, s, d), v, acc))
 
-def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+def col2im1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
   match dp:
     case TA.Mat{arr}:
       +k = Nat.add(1n, k1)
       +d = Nat.add(1n, d1)
-      +ot = ocount(t, p, c1eff(k1, d1), s)
       +m = Nat.mul(n, ot)
       +cgk = Nat.mul(cg, k)
       +total = Nat.mul(Nat.mul(g, m), cgk)
@@ -3835,6 +3840,9 @@ def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d
       TA.Mat{c1_c2_go(total, 0n, n, t, g, cg, k, p, s, d, ot, m, cgk, total,
         Array.get(F32, arr, 0),
         Array.new(F32, TA.cap_depth(size), 0.0))}
+
+def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+  col2im1d_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, dp)
 
 # Grouped linear forward and backward over patches [g·m, cgk], W [g·cog, cgk], b [1, g·cog].
 type C1Dot is Type:
@@ -3998,6 +4006,105 @@ def Conv1d(+n: Nat, +g1: Nat, +cg: Nat, +cog: Nat, +k1: Nat, +ts: Nat, +p: Nat, 
     prm => xs => off => lin_load(c1k(cg, k1), c1ch(g1, cog), prm, xs, off),
     prm => xs => off => lin_store(c1k(cg, k1), c1ch(g1, cog), prm, xs, off),
     u => U32.from_nat(Nat.mul(c1ch(g1, cog), Nat.add(1n, c1k(cg, k1))))}
+
+# ---- ConvTranspose1d ----
+# Scatter x[b, i, ci] * w[ci, co within group, tap] to time i*s - p + tap*d.
+# output_padding changes the right bound of that scatter, never its origin or its window count.
+def ct1span(+t1: Nat, +k1: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Nat:
+  Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1)), op)
+
+def ct1out(+t1: Nat, +k1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Nat:
+  Nat.sub(ct1span(t1, k1, s1, d1, op), Nat.mul(2n, p))
+
+def ct1dims(+n: Nat, +cig: Nat, +cog: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Bool:
+  Bool.and(Nat.is_lt(0n, n), Bool.and(Bool.and(Nat.is_lt(0n, cig), Nat.is_lt(0n, cog)),
+    Bool.or(Nat.is_le(op, s1), Nat.is_le(op, d1))))
+
+def ct1valid(+n: Nat, +cig: Nat, +cog: Nat, +t1: Nat, +k1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Bool:
+  Bool.and(Nat.is_lt(Nat.mul(2n, p), ct1span(t1, k1, s1, d1, op)), ct1dims(n, cig, cog, s1, d1, op))
+
+# The no-bias layer owns just W and saves just X. With bias, Seq.at adds an output-channel row;
+# together the two matrices serialize as PyTorch's weight followed by its bias, with no dummy cells.
+def CT1NB(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat) -> Type:
+  Layer<TA.Mat<ci, cok>, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<m, ci>>
+
+def CT1(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat) -> Type:
+  Layer<Two<TA.Mat<ci, cok>, TA.Mat<1n, co>>, TA.Mat<m, ci>, TA.Mat<rows, co>, Two<TA.Mat<m, ci>, Unit>>
+
+def ct1_bias_f(-r: Nat, -c: Nat, z: TA.MBias<r, c>) -> Fwd<TA.Mat<1n, c>, TA.Mat<r, c>, Unit>:
+  match z:
+    case TA.MBias{y, b}: Fwd{b, y, Unit{}}
+
+def ct1_bias_b(-r: Nat, -c: Nat, b: TA.Mat<1n, c>, z: TA.MColSum<r, c>) -> Bwd<TA.Mat<1n, c>, TA.Mat<r, c>>:
+  match z:
+    case TA.MColSum{dy, db}: Bwd{b, dy, db}
+
+# Common parameter plumbing on both lanes: one trainable matrix with the normal checkpoint and optimizer protocol.
+def ct1_matrix(+r: Nat, +c: Nat, -X: Type, -Y: Type, -S: Type,
+  f: TA.Mat<r, c> -> X -> Fwd<TA.Mat<r, c>, Y, S>, b: TA.Mat<r, c> -> S -> Y -> TA.Mat<r, c> -> Bwd<TA.Mat<r, c>, X>,
+  step: Opt -> TA.Mat<r, c> -> TA.Mat<r, c> -> OptState<TA.Mat<r, c>> -> Step<TA.Mat<r, c>>) -> Layer<TA.Mat<r, c>, X, Y, S>:
+  Layer{f, b, step, u => TA.Mat.zeros(r, c), w => Mat.dump(r, c, w), w => a => off => Mat.restore(r, c, w, a, off),
+    w => a => off => Mat.store(r, c, w, a, off), u => U32.from_nat(Nat.mul(r, c))}
+
+def ct1_with_bias(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat, nb: CT1NB(m, rows, ci, co, cok),
+  step: Opt -> TA.Mat<1n, co> -> TA.Mat<1n, co> -> OptState<TA.Mat<1n, co>> -> Step<TA.Mat<1n, co>>) -> CT1(m, rows, ci, co, cok):
+  Seq.at(TA.Mat<ci, cok>, TA.Mat<1n, co>, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<rows, co>, TA.Mat<m, ci>, Unit, nb,
+    ct1_matrix(1n, co, TA.Mat<rows, co>, TA.Mat<rows, co>, Unit,
+      b => x => ct1_bias_f(rows, co, TA.Mat.add_row(rows, co, x, b)),
+      b => st => dy => db => ct1_bias_b(rows, co, b, TA.Mat.col_sums_acc(rows, co, dy, db)), step))
+
+# Conv1d's dP product expands each input position into a patch. Fold those patches to get y.
+def ct1_fold(-m: Nat, -ci: Nat, -cok: Nat, -pr: Nat, -rows: Nat, -co: Nat,
+  fold: TA.Mat<pr, cok> -> TA.Mat<rows, co>, z: C1S3) -> Fwd<TA.Mat<ci, cok>, TA.Mat<rows, co>, TA.Mat<m, ci>>:
+  match z:
+    case C1S3{x, w, patches}: Fwd{TA.Mat{w}, fold(TA.Mat{patches}), TA.Mat{x}}
+
+def ct1_expand(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, w: TA.Mat<Nat.mul(g, cig), cok>) -> C1S3:
+  match x w:
+    case TA.Mat{xa} TA.Mat{wa}:
+      +total = Nat.mul(Nat.mul(g, m), cok)
+      c1_dp_loop(total, 0, U32.from_nat(m), U32.from_nat(Nat.mul(g, cig)), cig, U32.from_nat(cig), U32.from_nat(cok),
+        C1S3{xa, wa, Array.new(F32, TA.cap_depth(total), 0.0)})
+
+# Backward gathers dY once. The ordinary grouped convolution (zero contraction bias) gives dX;
+# its returned patches and the saved X give dW, added to the caller's gradient matrix.
+def ct1_dw_fin(-m: Nat, -ci: Nat, -cok: Nat, w: TA.Mat<ci, cok>, dx: TA.Mat<m, ci>, z: C1S3) -> Bwd<TA.Mat<ci, cok>, TA.Mat<m, ci>>:
+  match z:
+    case C1S3{x, patches, dw}: Bwd{w, dx, TA.Mat{dw}}
+
+def ct1_dw(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, dw: TA.Mat<Nat.mul(g, cig), cok>,
+  z: Fwd<Lin<cok, Nat.mul(g, cig)>, TA.Mat<m, Nat.mul(g, cig)>, TA.Mat<Nat.mul(g, m), cok>>) -> Bwd<TA.Mat<Nat.mul(g, cig), cok>, TA.Mat<m, Nat.mul(g, cig)>>:
+  match x dw z:
+    case TA.Mat{xa} TA.Mat{gw} Fwd{Lin{w, zero}, dx, TA.Mat{patches}}:
+      +ci = Nat.mul(g, cig)
+      ct1_dw_fin(m, ci, cok, w, dx, c1_dw_loop(Nat.mul(ci, cok), 0, m, U32.from_nat(m), U32.from_nat(ci),
+        U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, gw}))
+
+def ConvTranspose1dNB(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> CT1NB(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), c1ch(g1, cog), c1k(cog, k1)):
+  +g = Nat.add(1n, g1)
+  +t = Nat.add(1n, t1)
+  +m = Nat.mul(n, t)
+  +ot = ct1out(t1, k1, p, s1, d1, op)
+  +rows = Nat.mul(n, ot)
+  +ci = c1ch(g1, cig)
+  +co = c1ch(g1, cog)
+  +cok = c1k(cog, k1)
+  +s = Nat.add(1n, s1)
+  ct1_matrix(ci, cok, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<m, ci>,
+    w => x => ct1_fold(m, ci, cok, Nat.mul(g, m), rows, co,
+      patches => col2im1d_windows(t, n, ot, g, cog, k1, p, s, d1, patches), ct1_expand(m, g, cig, cok, x, w)),
+    w => x => dy => dw => ct1_dw(m, g, cig, cok, x, dw, c1_fwd(m, g, cok, cig, Lin{w, TA.Mat.zeros(1n, ci)},
+      im2col1d_windows(t, n, ot, g, cog, k1, p, s, d1, dy))),
+    opt => w => dw => st => mat_step(ci, cok, opt, w, dw, st))
+
+def ConvTranspose1d(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> CT1(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), c1ch(g1, cog), c1k(cog, k1)):
+  +co = c1ch(g1, cog)
+  ct1_with_bias(Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), co, c1k(cog, k1),
+    ConvTranspose1dNB(n, g1, cig, cog, k1, t1, p, s1, d1, op, e), opt => b => db => st => mat_step(1n, co, opt, b, db, st))
 
 # ---- MaxPool2d ----
 #
