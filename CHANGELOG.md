@@ -9,6 +9,17 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
 
 ### New
 
+- **An initializer beside `zeros`**: `Layer` gains a ninth field, `init: Unit -> P`, the parameters a fresh model
+  starts from, while `zeros` keeps its meaning as the additive identity. The split is what makes a nonzero start safe:
+  `Train.new` still allocates the gradient and the optimizer's moments from `zeros` (so every existing program trains
+  the same bits from the same parameters), and the new `Train.init(~P, ~X, ~Y, ~S, ~m, cfg)` takes the parameters from
+  `init` and everything else from `zeros`. `WithInit(P, X, Y, S, layer, init)` replaces one layer's initializer, and a
+  composite's `init` is its children's (`Seq`, `Seq.at`, `Fork`, `Both`, `Tie`, `Residual`). `RMSNorm`, `LayerNorm` and
+  `GroupNorm` start their gain at 1 and their bias at 0 in `main.bend`, `fast.bend` and `gpu.bend`; the parametric layers
+  still start at 0, because a fan-in policy is a decision about a model rather than about a layer. `demo/init_test.bend`
+  (`make check-init`) checks a gain of 1 beside a zero gradient, the composition, `WithInit`, and `Train.init`. A program
+  that constructs `Layer{...}` itself gains one binder, as the `Train` record did in 1.x; `Layer.zeros`, `Train.new`,
+  `OptState.new`, the combinators' `zeros` and every checkpoint are unchanged.
 - **InstanceNorm by `GroupNorm`** (#43): no new layer. `GroupNorm(n, len, c, 1n, eps)`, one channel per group, is
   `nn.InstanceNorm1d` over rows of positions with the channels last. `demo/instancenorm_probe.bend` and
   `reference/instancenorm_check.py` (`make check-instancenorm`) compare it with `F.instance_norm` and its autograd, with
