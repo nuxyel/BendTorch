@@ -243,7 +243,7 @@ def box_t2(-P: Type, r: T.PA<P>) -> T.PA<Boxed<P>>:
   box_l2(P, r)
 
 def Box(~P: Type, ~X: Type, ~Y: Type, ~S: Type, ~l: T.Layer<P, X, Y, S>) -> T.Layer<Boxed<P>, X, Y, Boxed<S>>:
-  T.Layer{p => x => box_f2(P, Y, S, T.Layer.fwd(P, X, Y, S, l, Boxed.get(P, p), x)), p => s => dy => g => box_b2(P, X, T.Layer.bwd(P, X, Y, S, l, Boxed.get(P, p), Boxed.get(S, s), dy, Boxed.get(P, g))), op => p => g => st => box_s2(P, T.Layer.step(P, X, Y, S, l, op, Boxed.get(P, p), Boxed.get(P, g), T.OptState.map(Boxed<P>, P, st, x => Boxed.get(P, x), x => Boxed.get(P, x)))), u => Boxed{T.Layer.zeros(P, X, Y, S, l)}, p => box_d2(P, T.Layer.dump(P, X, Y, S, l, Boxed.get(P, p))), p => xs => off => box_l2(P, T.Layer.load(P, X, Y, S, l, Boxed.get(P, p), xs, off)), p => xs => off => box_t2(P, T.Layer.store(P, X, Y, S, l, Boxed.get(P, p), xs, off)), u => T.Layer.count(P, X, Y, S, l)}
+  T.Layer{p => x => box_f2(P, Y, S, T.Layer.fwd(P, X, Y, S, l, Boxed.get(P, p), x)), p => s => dy => g => box_b2(P, X, T.Layer.bwd(P, X, Y, S, l, Boxed.get(P, p), Boxed.get(S, s), dy, Boxed.get(P, g))), op => p => g => st => box_s2(P, T.Layer.step(P, X, Y, S, l, op, Boxed.get(P, p), Boxed.get(P, g), T.OptState.map(Boxed<P>, P, st, x => Boxed.get(P, x), x => Boxed.get(P, x)))), u => Boxed{T.Layer.zeros(P, X, Y, S, l)}, p => box_d2(P, T.Layer.dump(P, X, Y, S, l, Boxed.get(P, p))), p => xs => off => box_l2(P, T.Layer.load(P, X, Y, S, l, Boxed.get(P, p), xs, off)), p => xs => off => box_t2(P, T.Layer.store(P, X, Y, S, l, Boxed.get(P, p), xs, off)), u => T.Layer.count(P, X, Y, S, l), u => Boxed{T.Layer.init(P, X, Y, S, l)}}
 
 # ---- generation with a key/value cache: one position a step (modes genkv and drawkv) ----
 #
