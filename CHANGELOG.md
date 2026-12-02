@@ -17,7 +17,9 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
   composite's `init` is its children's (`Seq`, `Seq.at`, `Fork`, `Both`, `Tie`, `Residual`). `RMSNorm`, `LayerNorm` and
   `GroupNorm` start their gain at 1 and their bias at 0 in `main.bend`, `fast.bend` and `gpu.bend`; the parametric layers
   still start at 0, because a fan-in policy is a decision about a model rather than about a layer. `demo/init_test.bend`
-  (`make check-init`) checks a gain of 1 beside a zero gradient, the composition, `WithInit`, and `Train.init`. A program
+  (`make check-init`, 20 assertions) checks a gain of 1 beside a zero gradient, the composition through `Seq`, `Seq.at`,
+  `Fork`, `Both`, `Tie` and `Residual`, `WithInit`, and `Train.init`; `demo/init_lanes_test.bend`
+  (`make check-init-lanes`, 8) checks `fast.bend`'s and `gpu.bend`'s reimplemented norms the same way. A program
   that constructs `Layer{...}` itself gains one binder, as the `Train` record did in 1.x; `Layer.zeros`, `Train.new`,
   `OptState.new`, the combinators' `zeros` and every checkpoint are unchanged.
 - **InstanceNorm by `GroupNorm`** (#43): no new layer. `GroupNorm(n, len, c, 1n, eps)`, one channel per group, is
