@@ -2076,6 +2076,15 @@ def c1_window_from_ok(+i: Nat, +gr: Nat, +b: Nat, +ox: Nat, +t: Nat, +g: Nat, +c
   Laws.conv1d_roundtrip_window(gr, b, ox, lc, kt, t, g, cg, k, p, s, d, c1_slack(i, k1, 0n), tx,
     c1_kt_lt(i, k1), Laws.conv1d_ok_pos_in(i, ox, t, k, p, s, d, ok))
 
+# PROOF (conv2d_cimg_h_exact): a < b implies (b - a) + a == b, so cimg + 2p == k + hs.
+def Laws.conv2d_cimg_h_exact(k, hs, p, eh):
+  c1_lt_sub_add(Nat.mul(2n, p), Nat.add(k, hs), eh)
+
+# PROOF (conv2d_cimg_h_pos): a < b implies 0 < b - a, so cimg >= 1.
+def Laws.conv2d_cimg_h_pos(k, hs, p, eh):
+  c1_lt_sub_pos(Nat.mul(2n, p), Nat.add(k, hs), eh)
+
+
 # Extract 2p < span from the constructor guard. Subtracting this smaller number and adding it back is exact.
 def Laws.convtranspose1d_length(n, cig, cog, t1, k1, p, s1, d1, op, e):
   +span = T.ct1span(t1, k1, s1, d1, op)

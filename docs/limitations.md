@@ -136,7 +136,7 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
 - Convolution is `Conv2d`, `im2col` then `Linear`'s three products, in `main.bend` and, with the gather and scatter as
   bangs, in `gpu.bend`: the patch matrix is `n·oh·ow` rows of `c·k·k`, the parameters are `Lin<c·k·k, co>`, so the
   optimizer, the checkpoint code and the layer plumbing serve it unchanged. The image is written as the kernel plus a
-  surplus (`h + 2p = k + hs`), so a window bigger than its image cannot be written and no call site needs a lemma. The round
+  surplus (`h + 2p = k + hs`), with erased guards `2p < k + hs` and `2p < k + ws` that keep both sides positive. The round
   trip is a law at any kernel, stride and padding, cell by cell: `conv_roundtrip_window` says slot `(ch, ky, kx)` of
   output position `(oy, ox)` is image cell `(oy·s + ky - p, ox·s + kx - p)`, channel `ch`, and the same numbers are
   still compared with PyTorch at three shapes (`reference/conv2d_check.py`). Still owed is the adjoint law
@@ -154,10 +154,10 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
 - `Tile` (a per-image row broadcast) is in `main.bend` and `gpu.bend`, not in `fast.bend`. On the GPU both passes give
   `main.bend`'s bits (`demo/gpu_layers_test.bend`, cases 19 and 20), and the CPU lane's numbers are
   `reference/tile_check.py`'s.
-- adaLN (#19) has no layer: `demo/adaln_probe.bend` composes it from `Tile`, `LayerNorm`, `Fork`, `Both`, `Mul2` and
-  `Add2`. Two pieces it needs are written in the probe or worked around, not in the package: `Rewire`, a layer without
-  parameters that regroups a pair's parts (a `Fork` and a `Both` cannot), and a column split, so `g`, `m` and `sh` come
-  from three `Linear` layers instead of one `Linear` of width `3c` cut in three. DiT's `1 + scale` is written as `m`,
+- adaLN (#19) has no layer: `demo/adaln_probe.bend` composes it from `Tile`, `LayerNorm`, `Fork`, `Both`, `Rewire`,
+  `Mul2` and `Add2`. `Rewire` regroups a pair's parts with a caller-supplied forward and inverse backward; nothing
+  checks that the backward is the inverse. A column split is still missing, so `g`, `m` and `sh` come from three
+  `Linear` layers instead of one `Linear` of width `3c` cut in three. DiT's `1 + scale` is written as `m`,
   with the 1 folded into its `Linear`'s bias. The CPU lane only: `fast.bend` has no `Tile`, and the probe was not run
   through `gpu.bend`'s layers.
 - InstanceNorm (#43) has no layer: it is `GroupNorm` with one channel per group, `GroupNorm(n, len, c, 1n, eps)`
@@ -165,8 +165,8 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
   are `affine=False`'s, but a training step moves them, and the package has no combinator that holds a layer's
   parameters still. No running statistics (`track_running_stats`).
 - AdaIN (#43) has no layer either: `demo/adain_probe.bend` composes it as adaLN is composed, with that `GroupNorm` in
-  `LayerNorm`'s place, and it needs the same two pieces from outside the package (`Rewire`, and two `Linear` layers
-  where `AdaIN1d` cuts one of width `2c` in two). `AdaIN1d`'s `1 + gamma` is written as `m`, with the 1 in its
+  `LayerNorm`'s place and `Rewire` for the regrouping. A column split is still missing: two `Linear` layers stand in
+  for `AdaIN1d`'s one of width `2c` cut in two. `AdaIN1d`'s `1 + gamma` is written as `m`, with the 1 in its
   `Linear`'s bias. The CPU lane only, and the probe's sequences have one length: a length that changes with the data
   is not a type this package has.
 - `Conv2dNB` (`Conv2d` without the bias, #39) is in `main.bend` and `gpu.bend`, as `Conv2d` is. On the GPU both passes
@@ -182,8 +182,9 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
 - `Conv1d` (#45, by @tryingET) is in `main.bend` and `gpu.bend`, not in `fast.bend`. On the GPU both passes give
   `main.bend`'s bits (`demo/gpu_layers_test.bend`, case 25), and the CPU lane's numbers are `reference/conv1d_check.py`'s.
   Its sizes carry an erased proof of `2p < eff_k + ts`, so a padding that would leave a sequence of no cells is refused
-  when the program is checked (`tests/bad_conv1d.bend`). `Conv2d` has no such guard yet: its image side `k + hs - 2p` is
-  a `Nat.sub`, so `Conv2d` with `k = 1`, `hs = 0`, `p = 1` type-checks an image of 0 cells with an output of 2 x 2.
+  when the program is checked (`tests/bad_conv1d.bend`). `Conv2d` and `Conv2dNB` now carry the matching 2-D
+  guards, `2p < k + hs` and `2p < k + ws`, so neither image side can truncate to 0 cells (#46,
+  `tests/bad_conv2d.bend`). Callers pass `{==}, {==}` after the existing arguments.
 - `ConvTranspose1d` and `ConvTranspose1dNB` train F32 sequences in `main.bend` and `gpu.bend`, not `fast.bend`.
   The batch, both channels per group and both sequence lengths must be nonempty. Kernel, stride, dilation, symmetric
   padding and right `output_padding` are fixed by the constructor; no runtime `output_size` argument. The GPU lane

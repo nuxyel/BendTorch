@@ -2767,28 +2767,40 @@ runs it after the merge, and `docs/limitations.md` says so.
   time went to the mutants: 73 minutes for 219, against 53 for 212 a week before (the whole run took 67). With
   Conv1d's eleven the full run would pass 90 again, so the limit is now 150.
 
-## 2026-11-28: grouped ConvTranspose1d
+## Conv2d's padding guards (#46, 2026-11-25)
 
-The transposed layer takes one window per input time step, including when `output_padding >= stride` but is smaller
-than dilation. Computing the ordinary convolution's window count on the enlarged output would give too many windows
-in that case. The ordinary and transposed layers share the same indexing with their own window counts. On five small
-F32 shapes the forward output, input and accumulated parameter gradients and one SGD step matched PyTorch 2.14.1
-exactly on the core and CUDA paths (`reference/convtranspose1d_check.py`).
+- The review asked for the local `.gitignore` hunk to be dropped, the law comment to say that the height law covers
+  the width through the shared `cimg`, and the signature migration to be documented. All three are done. The
+  CHANGELOG has the old nine-argument and new eleven-argument forms; the limitations, API, design and law docs and
+  the README's badge are updated (57 laws including `dtype.bend`'s `unpair_pair`).
+- `tests/bad_conv2d.bend` now violates only the height guard and `tests/bad_conv2d_width.bend` only the width guard,
+  each with the other guard true. Both are rejected with `expected: True{}`, `observed: False{}`, so neither proof
+  can be dropped while the other still rejects the fixture.
+- Gates on the review head (Bend 2.0.40, Lean 4.34.0, 2.5 GB memory guard): `make check` and `make affected-check`
+  pass; `make check-js` passes; `make check-conv2d` and `make check-conv2dnb` give `0.000e+00` on every case;
+  `make check-gpu-layers` gives `main.bend`'s bits for all 26 cases on 1 and 16 CPU threads; `make check-rts` passes.
+- `make mutate`: 230 mutants, 227 as expected, 3 skipped because `../llama.bend/data/smollm2-135m/hf/model.safetensors`
+  is absent. The three survivors are the documented equivalent/accidental ones: GPU cross-entropy's block size,
+  packed AdamW's spare half-word, and the 1-cell whole-tensor sum (whose bounds mutant is caught). The full CUDA
+  `make gpu` was not run for this change; the focused GPU-layer gate is the CPU-thread lane.
 
-I added a grouped case with stride 4, dilation 2 and output padding 3: only times 1, 3, 5, 7 and 9 receive a
-weight contribution in the 12-step output; the other seven receive only the bias. I also checked a kernel of size
-one. Both use tenths, which F32 generally rounds. Across all seven cases the native CPU and forced CUDA probes
-emitted identical bits for all 544 values (output, input gradient, seeded parameter gradients and SGD update).
-Against PyTorch the largest difference used 0.0265 of the existing tolerance on the stride-4 case.
+## Rewire in the package (#47, 2026-11-25)
 
-The probe now also checks the rest of the layer contract for every case, plus a "stack" case: the overlap layer in
-`Seq` with a stride-2, no-bias layer (4 -> 6 -> 11 time steps). Each layer stores its parameters at offset 3 of an
-array of sentinels (cell i holds 1000 + i), with three sentinels before and two after them, and loads them back from
-there into zeros. Store and load copy bits, so the check is exact equality, not the tolerance. Both return offset
-3 + count, and the sentinels stay unchanged; the stack writes its second layer where the first one ends. Each layer
-then trains for three `Train.step`s under momentum (lr 0.01, mu 0.9) and under Adam (lr 0.01), with MSE against a
-fixed target, starting from a nonzero gradient. I compared the parameters, the moments, Adam's 1 - b^t, the losses
-and the zeroed gradient after every step against `torch.optim`. The twin also fails if any parameter's gradient is
-zero at any step. All 4,326 printed values passed; the largest difference used 0.157 of the tolerance (momentum, the stack).
-The native CPU and forced CUDA probes again emitted identical bits. As a sanity check, I changed the twin to expect
-offset 2, mu 0.85, Adam b1 0.85 or b2 0.99, or no seeded gradient; each of those versions failed.
+- The review asked for both conditioned probes to use the package layer, descriptive helper names, an explicit
+  statement that the inverse backward is the caller's responsibility and unchecked, and the local `.gitignore` hunk
+  removed. `demo/adaln_probe.bend` and `demo/adain_probe.bend` now use `T.Rewire`; `sw`/`sw2` are replaced by one
+  package helper, `two_swap`, with no local copy in either probe. The comment above `Rewire` says what `b` must do
+  and that nothing checks it. `docs/limitations.md`, `torch/README.md`, `docs/design.md` and the CHANGELOG record the
+  contract and the column split that is still missing.
+- `demo/ops_test.bend` and `reference/test_ops.py` have one direct exact case: three differently shaped matrices
+  through `(a, (b, c))` to `(b, (a, c))` and back, so a misroute cannot type-check. Its tensors are drawn after the
+  existing cases, leaving their inputs unchanged. The native and JavaScript ops suites pass: 65,980 numbers, 57,696
+  bit-identical to PyTorch, worst error 0.427 of the tolerance; the six Rewire outputs and gradients are in the exact
+  tier. adaLN remains 390 numbers, 235 bit-identical, worst 0.381; AdaIN remains 406, 270, worst 0.163 and 0.087
+  against StyleTTS2's form.
+- Gates on the review head (Bend 2.0.40, Lean 4.34.0, 2.5 GB memory guard): `make check`, `make check-js`,
+  `make laws check-ops check-adaln check-adain check-gpu-layers` and `make affected-check` pass. The device-layer
+  comparison in `make check-gpu-layers` is the CPU-thread lane; the full CUDA `make gpu` was not run for this layer.
+- `make mutate` was started and then cancelled by the user before it produced a result. No mutation count is claimed.
+  The cancellation interrupted a mutant before its restore step; that one GPU `Add2` change was reverted, and the
+  focused gates above were rerun on the restored tree.
