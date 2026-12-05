@@ -43,7 +43,7 @@ def A(b: Nat, t: Nat, c: Nat) -> Type:
 # record, so no closure is called twice. They run the same operations in the same order as the templates.
 
 def IdR(-X: Type) -> T.Layer<Unit, X, X, Unit>:
-  T.Layer{p => x => T.Fwd{p, x, Unit{}}, p => s => dy => g => T.Bwd{p, dy, g}, op => p => g => st => T.no_step(Unit, op, p, g, st), u => Unit{}, p => T.PL{p, Nil{}}, p => xs => off => T.PA{p, xs, off}, p => xs => off => T.PA{p, xs, off}, u => 0}
+  T.Layer{p => x => T.Fwd{p, x, Unit{}}, p => s => dy => g => T.Bwd{p, dy, g}, op => p => g => st => T.no_step(Unit, op, p, g, st), u => Unit{}, p => T.PL{p, Nil{}}, p => xs => off => T.PA{p, xs, off}, p => xs => off => T.PA{p, xs, off}, u => 0, u => Unit{}}
 
 # runs the second layer on x2 once the first one's forward pass is done
 def pair_f3(-P1: Type, -P2: Type, -X2: Type, -Y1: Type, -Y2: Type, -S1: Type, -S2: Type, fb: P2 -> X2 -> T.Fwd<P2, Y2, S2>, p2: P2, x2: X2, r: T.Fwd<P1, Y1, S1>) -> T.Fwd<T.Two<P1, P2>, T.Two<Y1, Y2>, T.Two<S1, S2>>:
@@ -79,8 +79,8 @@ def fork_b(-P1: Type, -P2: Type, -X: Type, -Y1: Type, -Y2: Type, -S1: Type, -S2:
 # x goes to both layers (copied by dup); the two input gradients are summed by add
 def ForkR(-P1: Type, -P2: Type, -X: Type, -Y1: Type, -Y2: Type, -S1: Type, -S2: Type, dup: X -> T.Two<X, X>, add: X -> X -> X, a: T.Layer<P1, X, Y1, S1>, b: T.Layer<P2, X, Y2, S2>) -> T.Layer<T.Two<P1, P2>, X, T.Two<Y1, Y2>, T.Two<S1, S2>>:
   match a b:
-    case T.Layer{fa, ba, sa, za, da, la, ta, na} T.Layer{fb, bb, sb, zb, db, lb, tb, nb}:
-      T.Layer{p => x => fork_f(P1, P2, X, Y1, Y2, S1, S2, dup, fa, fb, p, x), p => s => dy => g => fork_b(P1, P2, X, Y1, Y2, S1, S2, add, ba, bb, p, s, dy, g), op => p => g => st => T.seq_at_step(P1, P2, sa, sb, op, p, g, T.OptState.split(P1, P2, st)), u => T.Two{za(Unit{}), zb(Unit{})}, p => T.seq_at_dump(P1, P2, da, db, p), p => xs => off => T.seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => T.seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32)}
+    case T.Layer{fa, ba, sa, za, da, la, ta, na, ia} T.Layer{fb, bb, sb, zb, db, lb, tb, nb, ib}:
+      T.Layer{p => x => fork_f(P1, P2, X, Y1, Y2, S1, S2, dup, fa, fb, p, x), p => s => dy => g => fork_b(P1, P2, X, Y1, Y2, S1, S2, add, ba, bb, p, s, dy, g), op => p => g => st => T.seq_at_step(P1, P2, sa, sb, op, p, g, T.OptState.split(P1, P2, st)), u => T.Two{za(Unit{}), zb(Unit{})}, p => T.seq_at_dump(P1, P2, da, db, p), p => xs => off => T.seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => T.seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32), u => T.Two{ia(Unit{}), ib(Unit{})}}
 
 def both_f(-P1: Type, -P2: Type, -X1: Type, -X2: Type, -Y1: Type, -Y2: Type, -S1: Type, -S2: Type, fa: P1 -> X1 -> T.Fwd<P1, Y1, S1>, fb: P2 -> X2 -> T.Fwd<P2, Y2, S2>, p: T.Two<P1, P2>, x: T.Two<X1, X2>) -> T.Fwd<T.Two<P1, P2>, T.Two<Y1, Y2>, T.Two<S1, S2>>:
   match p x:
@@ -100,8 +100,8 @@ def both_b(-P1: Type, -P2: Type, -X1: Type, -X2: Type, -Y1: Type, -Y2: Type, -S1
 # the first layer on the first of a pair, the second layer on the second
 def BothR(-P1: Type, -P2: Type, -X1: Type, -X2: Type, -Y1: Type, -Y2: Type, -S1: Type, -S2: Type, a: T.Layer<P1, X1, Y1, S1>, b: T.Layer<P2, X2, Y2, S2>) -> T.Layer<T.Two<P1, P2>, T.Two<X1, X2>, T.Two<Y1, Y2>, T.Two<S1, S2>>:
   match a b:
-    case T.Layer{fa, ba, sa, za, da, la, ta, na} T.Layer{fb, bb, sb, zb, db, lb, tb, nb}:
-      T.Layer{p => x => both_f(P1, P2, X1, X2, Y1, Y2, S1, S2, fa, fb, p, x), p => s => dy => g => both_b(P1, P2, X1, X2, Y1, Y2, S1, S2, ba, bb, p, s, dy, g), op => p => g => st => T.seq_at_step(P1, P2, sa, sb, op, p, g, T.OptState.split(P1, P2, st)), u => T.Two{za(Unit{}), zb(Unit{})}, p => T.seq_at_dump(P1, P2, da, db, p), p => xs => off => T.seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => T.seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32)}
+    case T.Layer{fa, ba, sa, za, da, la, ta, na, ia} T.Layer{fb, bb, sb, zb, db, lb, tb, nb, ib}:
+      T.Layer{p => x => both_f(P1, P2, X1, X2, Y1, Y2, S1, S2, fa, fb, p, x), p => s => dy => g => both_b(P1, P2, X1, X2, Y1, Y2, S1, S2, ba, bb, p, s, dy, g), op => p => g => st => T.seq_at_step(P1, P2, sa, sb, op, p, g, T.OptState.split(P1, P2, st)), u => T.Two{za(Unit{}), zb(Unit{})}, p => T.seq_at_dump(P1, P2, da, db, p), p => xs => off => T.seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => T.seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32), u => T.Two{ia(Unit{}), ib(Unit{})}}
 
 # y = x + f(x) for any layer f from n x c to n x c, n known only at run time (T.Residual with the run-time combinators)
 def ResidualR(+n: Nat, +c: Nat, -P: Type, -S: Type, f: T.Layer<P, TA.Mat<n, c>, TA.Mat<n, c>, S>) -> T.Layer<T.Two<T.Two<Unit, P>, Unit>, TA.Mat<n, c>, TA.Mat<n, c>, T.Two<T.Two<Unit, S>, Unit>>:
