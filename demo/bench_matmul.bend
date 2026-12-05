@@ -3,7 +3,7 @@
 #   .scratch/bench_matmul <n> <par>
 #
 # The operands are filled before the timer; the result is materialised after it.
-# reference/bench_matmul.py runs this over sizes and par values and compares NumPy.
+# reference/bench_matmul.py runs this over sizes, par values and thread counts and compares PyTorch.
 import Base
 import bend-ml-tensor-array@0.1.20.0/main.bend as TA
 
