@@ -2840,3 +2840,24 @@ runs it after the merge, and `docs/limitations.md` says so.
   2026-12-02). `make check-ops` still passes: 65,980 numbers, worst error 0.427 of the tolerance, as before, and
   57,688 bit-identical to PyTorch, 8 fewer than the 57,696 with PyTorch's default threads. Those 8 are in the
   tolerance tier; the exact tier is unchanged.
+
+## ConvTranspose1d (#49, 2026-12-05)
+
+- @tryingET's #49 adds `ConvTranspose1d` and `ConvTranspose1dNB` with groups, stride, padding, dilation and
+  output_padding, in the CPU and GPU lanes, the opposite map of #45's `Conv1d` and the second layer #43's
+  text-to-speech model asked for. A guard keeps output_padding below the stride or the dilation, as PyTorch allows,
+  and three bad programs (`tests/bad_ct1_*.bend`) are refused; a length law, a PyTorch probe
+  (`make check-convtranspose1d`) and new mutants come with it. @adeerkhan ran it on a device.
+- My review (2026-12-02) asked for the NOTES hunk, the top-level README's ops row and the mutants chart to stay out
+  of the PR, so they could be redrawn once on devel. ab4c9f4 did that (the README keeps the laws badge, 58, and one
+  sentence in the limitations list). After I merged #50 the PR needed `init` in `ct1_matrix`; 337efbd added it and
+  47c2e2e fixed a Makefile line. The selected CI gates passed on 47c2e2e in 55 minutes.
+- #51 merged in the meantime and both PRs added a demo to `DEMOS`, so I merged #49 here (aad00aa) with both in the
+  list. Gates on the merge (Bend 2.0.40, the machine in use, pass/fail only): `make laws`, `check-convtranspose1d`
+  (CPU and the GPU build on CPU threads), `check-ops` (66,410 numbers, 58,024 bit-identical, worst 0.427 of the
+  tolerance), `check-init`, `check-init-lanes`, `check-gpu-layers` (main.bend's bits on 1 and 16 threads) and
+  `make build`. Not run: the full `make check`, `make mutate` and `make gpu`; tryingET's full mutation run had not
+  reported when I merged.
+- Left for devel: the planted-bugs badge (still 230/230) and the mutants chart need a full `make mutate` with the new
+  mutants; the window law (input i writing to i·s - p + tap·d, the backward reading the same cells) is a follow-up,
+  like #29 for Conv2d; and a case in `demo/gpu_layers_test.bend`.
