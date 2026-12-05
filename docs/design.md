@@ -59,11 +59,14 @@ and a load (bend-ml NOTES, 2026-10-13), so a `Mat` is a contiguous buffer with i
 type Layer<-P: Type, -X: Type, -Y: Type, -S: Type> is Type:
   Layer{fwd: P -> X -> Fwd<P, Y, S>, bwd: P -> S -> Y -> P -> Bwd<P, X>, step: Opt -> P -> P -> OptState<P> -> Step<P>,
         zeros: Unit -> P, dump: P -> PL<P>, load: P -> Array<F32> -> U32 -> PA<P>, store: P -> Array<F32> -> U32 -> PA<P>,
-        count: Unit -> U32}
+        count: Unit -> U32, init: Unit -> P}
 ```
 
 (As in `torch/main.bend` since M9: an optimizer state per family, `OptState<P>`; weights loaded from and stored into one
-flat `Array<F32>` at an offset; `count` a closure, so a composite does not build its children's records to count them.)
+flat `Array<F32>` at an offset; `count` a closure, so a composite does not build its children's records to count them.
+`init` is a second closure of the same parameters' type, added later: it is what a model starts from, while `zeros`
+stays the additive identity `Train.new` gives the gradient and `OptState.new` the moments, so the two cannot be confused
+by a layer that wants a gain of 1 at the start.)
 
 The alternatives:
 

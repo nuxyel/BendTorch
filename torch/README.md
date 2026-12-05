@@ -7,10 +7,20 @@ functions over its parameters `P`, its input `X`, its output `Y` and what its fo
 type Layer<-P: Type, -X: Type, -Y: Type, -S: Type> is Type:
   Layer{fwd: P -> X -> Fwd<P, Y, S>, bwd: P -> S -> Y -> P -> Bwd<P, X>, step: Opt -> P -> P -> OptState<P> -> Step<P>,
         zeros: Unit -> P, dump: P -> PL<P>, load: P -> Array<F32> -> U32 -> PA<P>, store: P -> Array<F32> -> U32 -> PA<P>,
-        count: Unit -> U32}
+        count: Unit -> U32, init: Unit -> P}
 ```
 
-`zeros` makes a gradient or a moment buffer. `Train.new(..., cfg, parameters)` keeps the configuration in the training
+`zeros` makes a gradient or a moment buffer; `init` makes the parameters of a fresh model, and the two are separate so
+that an initializer never reaches an accumulator: a norm's gain starts at 1, and zero stays the default elsewhere.
+`Train.new` is unchanged and takes the parameters it is given; `Train.init(~P, ~X, ~Y, ~S, ~m, cfg)` starts them from
+`init` and still takes the gradient and the moments from `zeros`. `WithInit(P, X, Y, S, layer, init)` replaces one
+layer's initializer, and a composite layer's `init` is its children's (`Seq`, `Seq.at`, `Fork`, `Both`, `Tie`,
+`Residual`), so one call seeds a whole model. `RMSNorm`, `LayerNorm` and `GroupNorm` start their gain at 1 and their
+bias at 0, in `main.bend`, `fast.bend` and `gpu.bend` alike; the parametric layers start at 0 as before, because a
+fan-in policy is a decision about a model, not about a layer. `demo/init_test.bend` (`make check-init`) checks the split:
+a gain of 1 from `init` beside 0 from `zeros`, the composition, `WithInit`, and `Train.init`'s zero gradient and moments.
+
+`Train.new(..., cfg, parameters)` keeps the configuration in the training
 state and allocates no moment buffers for SGD, one for momentum and two for Adam/AdamW (`OptState<P>`: `NoMom`,
 `OneMom`, `TwoMom`; `Packed` for AdamW with BF16 moments). Every `Train.step` runs under that configuration, so it is
 given once. `Train.with_cfg(P, cfg, state)` replaces it from the next step on, for a schedule or a change mid-run; the

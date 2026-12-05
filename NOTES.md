@@ -2804,3 +2804,24 @@ runs it after the merge, and `docs/limitations.md` says so.
 - `make mutate` was started and then cancelled by the user before it produced a result. No mutation count is claimed.
   The cancellation interrupted a mutant before its restore step; that one GPU `Add2` change was reverted, and the
   focused gates above were rerun on the restored tree.
+
+## An initializer beside zeros (#50, 2026-12-05)
+
+- @adeerkhan's #50 found that `Layer` had one initializer, `zeros`, and that it was also the identity the gradient and
+  both Adam moments come from. A norm built from it starts with gain 0, so its forward is all zeros at step 0, and a
+  norm whose `zeros` returned 1 would seed the gradient and the moments with 1. My demos never hit it because they
+  start from PyTorch's parameters through `Train.new`, but a model without a PyTorch twin had no clean way to say
+  "gain 1".
+- The fix is a ninth field, `init`, beside `zeros`: `zeros` stays the identity, `init` is where a fresh model starts.
+  `Train.new` is unchanged (same bits from the same parameters); `Train.init` takes the parameters from `init` and the
+  rest from `zeros`, and `WithInit` replaces one layer's. The norms start at gain 1 and bias 0 in all three lanes; the
+  parametric layers still start at 0, because a fan-in policy is a model's choice. It breaks every hand-written
+  `Layer{...}`, so it goes into the next release as a breaking change, next to #46's `Conv2d` signature.
+- My review (2026-12-02) asked for a rebase on #46 and #47, `init` in the package `Rewire`, and the NOTES hunk
+  dropped; the push of the same day (07da62d) did all three and added tests for every combinator and the fast and gpu
+  norms. The selected CI gates passed on it, and the PR lists `make laws`, `check`, `check-js`, `bits`, the 215
+  selected mutants and the device lane on Adeer's RTX 5060. Merged as 382d154.
+- Gates here on devel after the merge (Bend 2.0.40, the machine in use, pass/fail only): `make laws`, `make
+  check-init` (20 assertions), `make check-init-lanes` (8) and `make bits`. Not run: the full `make check`, `make
+  mutate` and `make gpu`.
+- #49 (ConvTranspose1d) was ready at the same time; I merged #50 first and asked for `init` in `ct1_matrix` there.
