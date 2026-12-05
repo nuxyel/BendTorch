@@ -9,7 +9,7 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
 
 ### New
 
-- **An initializer beside `zeros`**: `Layer` gains a ninth field, `init: Unit -> P`, the parameters a fresh model
+- **An initializer beside `zeros`** (#50, by @adeerkhan; breaking, see the migration below): `Layer` gains a ninth field, `init: Unit -> P`, the parameters a fresh model
   starts from, while `zeros` keeps its meaning as the additive identity. The split is what makes a nonzero start safe:
   `Train.new` still allocates the gradient and the optimizer's moments from `zeros` (so every existing program trains
   the same bits from the same parameters), and the new `Train.init(~P, ~X, ~Y, ~S, ~m, cfg)` takes the parameters from
@@ -22,6 +22,10 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
   (`make check-init-lanes`, 8) checks `fast.bend`'s and `gpu.bend`'s reimplemented norms the same way. A program
   that constructs `Layer{...}` itself gains one binder, as the `Train` record did in 1.x; `Layer.zeros`, `Train.new`,
   `OptState.new`, the combinators' `zeros` and every checkpoint are unchanged.
+- **Migration** (#50): a program that builds `Layer{...}` itself adds a ninth binder after `count`, `u => <the
+  parameters it starts from>` (`u => Unit{}` for a layer with no parameters, as `Id` and `Rewire` do), and one that
+  matches on `Layer{...}` adds one more name. Programs that only use the package's layers and combinators change
+  nothing.
 - **InstanceNorm by `GroupNorm`** (#43): no new layer. `GroupNorm(n, len, c, 1n, eps)`, one channel per group, is
   `nn.InstanceNorm1d` over rows of positions with the channels last. `demo/instancenorm_probe.bend` and
   `reference/instancenorm_check.py` (`make check-instancenorm`) compare it with `F.instance_norm` and its autograd, with
