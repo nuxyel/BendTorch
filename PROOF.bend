@@ -2084,3 +2084,11 @@ def Laws.conv2d_cimg_h_exact(k, hs, p, eh):
 def Laws.conv2d_cimg_h_pos(k, hs, p, eh):
   c1_lt_sub_pos(Nat.mul(2n, p), Nat.add(k, hs), eh)
 
+
+# Extract 2p < span from the constructor guard. Subtracting this smaller number and adding it back is exact.
+def Laws.convtranspose1d_length(n, cig, cog, t1, k1, p, s1, d1, op, e):
+  +span = T.ct1span(t1, k1, s1, d1, op)
+  +lt = Nat.is_lt(Nat.mul(2n, p), span)
+  +dims = T.ct1dims(n, cig, cog, s1, d1, op)
+  c1_lt_sub_add(Nat.mul(2n, p), span, Equal.sym(Bool, lt, True{},
+    c1_and_l(lt, dims, Equal.sym(Bool, True{}, Bool.and(lt, dims), e))))

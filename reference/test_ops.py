@@ -358,7 +358,7 @@ def case(binary: str, seed: int, failures: list[str], edge: str = "") -> tuple[f
         ref["groupnorm.g.g"] = g1.grad
 
     # Rewire is an exact pair permutation, with a different shape at each position so a misroute cannot type-check.
-    # Drawn last so the cases above keep their original inputs.
+    # Draw these after the preceding cases so their original inputs are unchanged.
     a = leaf("rewire.a", spiced(g, (2, 3)))
     b = leaf("rewire.b", spiced(g, (4, 5)))
     c = leaf("rewire.c", spiced(g, (6, 7)))
@@ -367,6 +367,9 @@ def case(binary: str, seed: int, failures: list[str], edge: str = "") -> tuple[f
     torch.autograd.backward([b, a, c], [dyb, dya, dyc])
     ref.update({"rewire.y.a": a.detach(), "rewire.y.b": b.detach(), "rewire.y.c": c.detach(),
                 "rewire.dx.a": a.grad, "rewire.dx.b": b.grad, "rewire.dx.c": c.grad})
+
+    unary("ct1nb", lambda x, w: F.conv_transpose1d(x.T, w, padding=1).T,
+          x_shape=(5, 2), w=torch.randn(2, 3, 3, generator=g) * 0.25)
 
     with tempfile.TemporaryDirectory() as d:
         for name, t in files.items():

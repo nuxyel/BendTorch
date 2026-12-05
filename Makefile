@@ -2,11 +2,11 @@
 export BEND_NO_TELEMETRY := 1
 export PATH := $(HOME)/.bend/bin:$(HOME)/.elan/bin:$(PATH)
 PY := reference/.venv/bin/python
-DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul
+DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test convtranspose1d_probe conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul
 # torch/load.bend's defs that reach the foreign binary reader (bend-ml-binary-read@0.2.0.1): the list may change only on purpose
 LOAD_DEFS := read_go read_sized read read_f32_at read_bf16_at size weights train_read train St.read St.then St.fill tensors_from tensors piece safetensors
 # torch/gpu.bend's defs that rely on bend-ml-tensor-gpu's @unsafe Array.fork (its leaves do not: they are plain Bend)
-GPU_DEFS := lin_fwd lin_b2 lin_bwd Mat.dup Mat.sum2 silu_f silu_b SiLU gelue_f gelue_b GELUErf mul2_f mul2_b Mul2 add2_f Add2 Residual opt_mat mat_step lin_step2 lin_step LinearF linf_bwd LinearFirstF lnb_b2 LinearNBF rms_f rms_b2 rms_b RMSNorm gn_f gn_b2 gn_b ln_step2 ln_step GroupNorm rope_go2 rope_go RoPE rope2_go2 rope2_go RoPE2d af2 af1 af0 attn_f ab3 ab2 ab1 attn_b af2_f af1_f af0_f attn_f_f ab3_f ab2_f ab1_f attn_b_f Attention FullAttention mse_go MSE emb_f2 emb_f emb_b2 emb_bwd Embedding cx_4 cx_3 cx_2 cx_1 CrossEntropy im2col col2im conv_b2 Conv2d convnb_b2 Conv2dNB tile_fwd tile_bwd Tile mp_fwd mp_bwd MaxPool2d im2col1d col2im1d c1_fwd gc1_b3 gc1_b2 c1_bwd conv1d_b2 Conv1d Linear LinearFirst LinearNB
+GPU_DEFS := lin_fwd lin_b2 lin_bwd Mat.dup Mat.sum2 silu_f silu_b SiLU gelue_f gelue_b GELUErf mul2_f mul2_b Mul2 add2_f Add2 Residual opt_mat mat_step lin_step2 lin_step LinearF linf_bwd LinearFirstF lnb_b2 LinearNBF rms_f rms_b2 rms_b RMSNorm gn_f gn_b2 gn_b ln_step2 ln_step GroupNorm rope_go2 rope_go RoPE rope2_go2 rope2_go RoPE2d af2 af1 af0 attn_f ab3 ab2 ab1 attn_b af2_f af1_f af0_f attn_f_f ab3_f ab2_f ab1_f attn_b_f Attention FullAttention mse_go MSE emb_f2 emb_f emb_b2 emb_bwd Embedding cx_4 cx_3 cx_2 cx_1 CrossEntropy im2col col2im conv_b2 Conv2d convnb_b2 Conv2dNB tile_fwd tile_bwd Tile mp_fwd mp_bwd MaxPool2d im2col1d_windows im2col1d col2im1d_windows col2im1d c1_fwd gc1_b3 gc1_b2 c1_bwd conv1d_b2 Conv1d ct1_expand ct1_dw ConvTranspose1dNB ConvTranspose1d Linear LinearFirst LinearNB
 # a file's defs outside the proofs, as the checker lists them ("defs that depend on @unsafe: a, b"), without the hub's
 # (0x<hash>/main.f): each package pins its own
 OUTSIDE = sed -n 's/^defs that depend on [^:]*: //p' | tr ',' '\n' | sed 's/^ *//' | grep -E '^[A-Za-z0-9_.]+$$'
@@ -61,7 +61,7 @@ build-%:
 
 # make check's tests, one target each, so that scripts/affected.py can run those a change reads; make check runs
 # them all, in this order, after building every demo
-CHECKS := check-infra check-cfg check-reader check-safetensors check-ops check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
+CHECKS := check-infra check-cfg check-reader check-safetensors check-ops check-convtranspose1d check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
 .PHONY: $(CHECKS)
 
 check: laws build $(CHECKS)  ## the laws, then every layer, the tensor operations, the MLP, MNIST, the tiny Llama and a SmolLM2-sized block against PyTorch
@@ -86,6 +86,12 @@ check-safetensors: build-safetensors_test
 
 check-ops: build-ops_test
 	$(PY) reference/test_ops.py .scratch/ops_test
+
+check-convtranspose1d: build-convtranspose1d_probe
+	$(PY) reference/convtranspose1d_check.py .scratch/convtranspose1d_probe
+	sed 's|^import ../torch/main.bend as L$$|import ../torch/gpu.bend as L|' demo/convtranspose1d_probe.bend > .scratch/convtranspose1d_gpu.bend && grep -q '^import ../torch/gpu.bend as L$$' .scratch/convtranspose1d_gpu.bend
+	bend .scratch/convtranspose1d_gpu.bend -o .scratch/convtranspose1d_gpu
+	$(PY) reference/convtranspose1d_check.py .scratch/convtranspose1d_gpu +RTS --gpu off -RTS
 
 check-conv1d: build-conv1d_probe
 	$(PY) reference/conv1d_check.py .scratch/conv1d_probe
@@ -213,7 +219,20 @@ memory:           ## SmolLM2's training state under each storage choice (arithme
 cuda-toolkit:     ## refuse the GPU lane when no CUDA toolkit is found
 	@test -f "$(CUDA_HOME)/include/nvrtc.h" && test -d "$(CUDA_LIB)" || { echo "cuda-toolkit: no CUDA toolkit: $(CUDA_HOME)/include/nvrtc.h or $(CUDA_LIB) is missing"; echo "cuda-toolkit: set CUDA_HOME (candidates: $(CUDA_CANDIDATES)); without a toolkit the build is CPU-only and the gate would pass on it"; exit 1; }
 
-gpu: cuda-toolkit  ## torch/gpu.bend on the GPU (needs a CUDA toolkit in CUDA_HOME): its bits, gradient accumulation over its layers, then MNIST, the tiny Llama and the SmolLM2-sized block on the GPU against PyTorch
+.PHONY: gpu-convtranspose1d
+gpu-convtranspose1d: cuda-toolkit
+	mkdir -p .scratch
+	sed 's|^import ../torch/main.bend as L$$|import ../torch/gpu.bend as L|' demo/convtranspose1d_probe.bend > .scratch/convtranspose1d_cuda.bend && grep -q '^import ../torch/gpu.bend as L$$' .scratch/convtranspose1d_cuda.bend
+	CUDA_HOME=$(CUDA_HOME) LD_LIBRARY_PATH=$(CUDA_LIB) bend .scratch/convtranspose1d_cuda.bend -o .scratch/convtranspose1d_cuda
+	ldd .scratch/convtranspose1d_cuda | grep -q libnvrtc
+	LD_LIBRARY_PATH=$(CUDA_LIB) $(PY) reference/convtranspose1d_check.py .scratch/convtranspose1d_cuda +RTS --gpu on -RTS
+	# Compare the serialized F32 bit patterns directly, not just each lane against the oracle's tolerance.
+	env -u CUDA_HOME bend demo/convtranspose1d_probe.bend -o .scratch/convtranspose1d_host
+	.scratch/convtranspose1d_host +RTS --gpu off -RTS > .scratch/convtranspose1d_host.words
+	LD_LIBRARY_PATH=$(CUDA_LIB) .scratch/convtranspose1d_cuda +RTS --gpu on -RTS > .scratch/convtranspose1d_cuda.words
+	cmp .scratch/convtranspose1d_host.words .scratch/convtranspose1d_cuda.words && echo "ConvTranspose1d: CPU and forced CUDA give identical F32 bits"
+
+gpu: gpu-convtranspose1d  ## torch/gpu.bend on the GPU (needs a CUDA toolkit in CUDA_HOME): its bits, gradient accumulation over its layers, then MNIST, the tiny Llama and the SmolLM2-sized block on the GPU against PyTorch
 	mkdir -p .scratch
 	CUDA_HOME=$(CUDA_HOME) LD_LIBRARY_PATH=$(CUDA_LIB) bend demo/gpu_test.bend -o .scratch/gpu_test_cuda
 	ldd .scratch/gpu_test_cuda | grep -q libnvrtc && echo "gpu: the test binary links libnvrtc" || { echo "gpu: gpu_test_cuda does not link libnvrtc; the build is CPU-only"; exit 1; }

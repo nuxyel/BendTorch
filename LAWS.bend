@@ -699,3 +699,19 @@ law conv2d_cimg_h_pos:
   for eh: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(k, hs)) : Bool}
   {Nat.is_lt(0n, T.cimg(k, hs, p)) == True{} : Bool}
 
+
+# The constructor guard makes the two cropped borders fit strictly inside the untrimmed output.
+# Adding them back recovers (t-1)*stride + dilation*(k-1) + 1 + output_padding, with no Nat.sub truncation.
+law convtranspose1d_length:
+  for +n: Nat
+  for +cig: Nat
+  for +cog: Nat
+  for +t1: Nat
+  for +k1: Nat
+  for +p: Nat
+  for +s1: Nat
+  for +d1: Nat
+  for +op: Nat
+  for e: {True{} == T.ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}
+  {Nat.add(T.ct1out(t1, k1, p, s1, d1, op), Nat.mul(2n, p)) ==
+    Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), T.c1eff(k1, d1)), op) : Nat}

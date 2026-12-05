@@ -6,7 +6,7 @@
   <a href="https://github.com/nuxyel/BendTorch/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nuxyel/BendTorch/ci.yml?branch=main&style=flat-square&label=ci&labelColor=4d4a44&color=7e9a5e" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b83b5?style=flat-square&labelColor=4d4a44" alt="MIT license"></a>
   <a href="https://bend-lang.com"><img src="https://img.shields.io/badge/Bend-2.0.40-8b83b5?style=flat-square&labelColor=4d4a44" alt="Bend 2.0.40"></a>
-  <img src="https://img.shields.io/badge/laws%20proved-57-7e9a5e?style=flat-square&labelColor=4d4a44" alt="57 laws proved">
+  <img src="https://img.shields.io/badge/laws%20proved-58-7e9a5e?style=flat-square&labelColor=4d4a44" alt="58 laws proved">
   <img src="https://img.shields.io/badge/planted%20bugs-230%2F230%20as%20expected-7e9a5e?style=flat-square&labelColor=4d4a44" alt="230 planted bugs, 230 as expected">
 </p>
 
@@ -245,7 +245,7 @@ The full list, each with its measurement or reason, is in [`docs/limitations.md`
   `@unsafe` `Array.fork`, and loading uses a temporary foreign reader; the tests check they give `main.bend`'s bits.
 - **Slower than PyTorch** wherever products dominate, and on the GPU slower than 16 CPU threads at these sizes: most of a
   GPU step is the runtime (filling new arrays on one lane, a fixed cost between kernels), not the work.
-- **Two convolutions**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
+- **Convolutions**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
   `Lin<c·k·k, co>` so the optimizer step, the zero parameters and the checkpoints are the linear layers' own. It has a
   row law and a round-trip law at a 1 x 1 kernel; GroupNorm is in the CPU, parallel and GPU lanes, and full attention
   shipped in v1.3.0 ([#17](https://github.com/nuxyel/BendTorch/issues/17) closed). `RoPE2d`
@@ -253,7 +253,9 @@ The full list, each with its measurement or reason, is in [`docs/limitations.md`
   ([#19](https://github.com/nuxyel/BendTorch/issues/19)), came in 2.1.0, and `MaxPool2d`
   ([#42](https://github.com/nuxyel/BendTorch/pull/42)) is in the CPU and GPU lanes, without padding. `Conv1d`
   ([#45](https://github.com/nuxyel/BendTorch/pull/45)) is the same idea in one dimension, with groups, stride,
-  padding and dilation, in the CPU and GPU lanes, and its round trip is a law at any of them.
+  padding and dilation, in the CPU and GPU lanes, and its round trip is a law at any of them. For the opposite map,
+  [`ConvTranspose1d` and its no-bias form](torch/README.md#transposed-convolution-in-one-dimension) sum overlapping
+  patches to the requested output length. Both lanes train them with grouped PyTorch-layout weights.
 - **Matrices only**, F32 training (BF16 storage, int8 inference), one CUDA GPU; SmolLM2-1.7B trains in 32 GB only with AdamW's moments packed in BF16, at 24.1 GB of peak memory.
 
 ## Where things are

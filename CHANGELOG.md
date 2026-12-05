@@ -41,6 +41,10 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
 - **`Tile` as nearest upsampling** (#43): with the rows read as time steps, `Tile(len, f, c)` is
   `F.interpolate(scale_factor=f, mode="nearest")`. `reference/tile_check.py` now compares the probe with it as well,
   forward and backward (`0.000e+00`). No change to the layer.
+- **`ConvTranspose1d` and `ConvTranspose1dNB`**: trainable grouped transposed convolution in the CPU and GPU lanes,
+  with PyTorch weight order, stride, symmetric padding, dilation and output padding. `convtranspose1d_length` proves
+  the output-length formula under the constructor guard. `make check-convtranspose1d` compares both passes and an SGD
+  update with PyTorch; `make gpu-convtranspose1d` runs the same probe on CUDA.
 
 ### Conv2d padding guards (#46)
 
