@@ -2825,3 +2825,18 @@ runs it after the merge, and `docs/limitations.md` says so.
   check-init` (20 assertions), `make check-init-lanes` (8) and `make bits`. Not run: the full `make check`, `make
   mutate` and `make gpu`.
 - #49 (ConvTranspose1d) was ready at the same time; I merged #50 first and asked for `init` in `ct1_matrix` there.
+
+## A matmul benchmark (#51, 2026-12-05)
+
+- @adeerkhan's #51 adds `demo/bench_matmul.bend`, one square `A·Bᵀ` (`Mat.matmul_nt`) timed with `IO.now` at a
+  runtime size and split depth, `reference/bench_matmul.py`, which runs it beside the same product in PyTorch, and
+  `make bench-matmul`. My review asked for the BLAS/cuBLAS idea to leave the PR (the math stays in Bend, and the gap is
+  something to measure, not to route around), the same statistic on both sides, and the thread lanes of `make bench`.
+  3688b7e did all of it: the median of five for both, the two alternated, one thread pinned to CPU 3 and 16 threads.
+  Merged as a3fbb82; on devel I fixed the demo's header, which still said it compared NumPy.
+- The numbers in the PR were taken on Adeer's machine while it was busy, so none go into the README. I'll take the
+  published ones on an idle run here.
+- `reference/test_ops.py` now runs PyTorch on one thread, as the other references do (I said so on #49 on
+  2026-12-02). `make check-ops` still passes: 65,980 numbers, worst error 0.427 of the tolerance, as before, and
+  57,688 bit-identical to PyTorch, 8 fewer than the 57,696 with PyTorch's default threads. Those 8 are in the
+  tolerance tier; the exact tier is unchanged.
