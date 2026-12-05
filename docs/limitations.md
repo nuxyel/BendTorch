@@ -184,8 +184,12 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
   Its sizes carry an erased proof of `2p < eff_k + ts`, so a padding that would leave a sequence of no cells is refused
   when the program is checked (`tests/bad_conv1d.bend`). `Conv2d` and `Conv2dNB` now carry the matching 2-D
   guards, `2p < k + hs` and `2p < k + ws`, so neither image side can truncate to 0 cells (#46,
-  `tests/bad_conv2d.bend`). Callers pass `{==}, {==}` after the existing arguments. No transposed convolution yet
-  (`ConvTranspose1d` is next, #43).
+  `tests/bad_conv2d.bend`). Callers pass `{==}, {==}` after the existing arguments.
+- `ConvTranspose1d` and `ConvTranspose1dNB` train F32 sequences in `main.bend` and `gpu.bend`, not `fast.bend`.
+  The batch, both channels per group and both sequence lengths must be nonempty. Kernel, stride, dilation, symmetric
+  padding and right `output_padding` are fixed by the constructor; no runtime `output_size` argument. The GPU lane
+  runs the grouped products and window operations on device; output bias addition and its column sum use the shared
+  matrix operations. `make gpu-convtranspose1d` checks the numbers on CUDA; it is not a throughput benchmark.
 - Gradient accumulation (`Train.accumulate`, `Train.flush`, #36) relies on every backward pass adding into the
   gradient it receives, the layer protocol. It is tested against PyTorch on a 7-6-3 MLP (`reference/test_accum.py`),
   and over the three lanes on five small models (`demo/accum_lanes.bend`: LinearFirst, Linear, LinearNB, RMSNorm,

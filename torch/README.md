@@ -123,6 +123,26 @@ T.erf(x)                                # F32 -> F32
 A 784-128-10 MLP on MNIST and a two-layer Llama (grouped-query attention, RoPE, SwiGLU, RMSNorm) are built from these
 pieces in [`demo/`](../demo/) and trained against PyTorch twins; see the repository's README.
 
+### Transposed convolution in one dimension
+
+`ConvTranspose1d(n, g-1, cig, cog, k-1, t-1, p, s-1, d-1, op, {==})` takes `(n·t) x (g·cig)` and returns
+`(n·ot) x (g·cog)`, with time along the rows within each batch, channels along the columns. `ConvTranspose1dNB`
+uses the same arguments without a bias parameter. Both names work in `main.bend` and `gpu.bend`.
+
+- An input at time `i` contributes to output time `i·s - p + tap·d` when that cell is in range. Overlapping
+  contributions add. The output length is `ot = (t-1)·s - 2p + d·(k-1) + 1 + op`; `op` (`output_padding`)
+  selects the right boundary. A newly included cell can receive a contribution, not just a zero.
+- The weight is a `Mat<g·cig, cog·k>`: the flat order is PyTorch's **`[C_in, C_out/groups, K]`**, tap last.
+  The biased layer pairs it with `Mat<1, g·cog>` and dumps weight then bias; `NB` owns only the weight.
+  Forward saves the input for dW; backward reads it and adds to the parameter gradients it receives.
+- Batch and channels per group must be positive. Groups, input length, kernel, stride and dilation are positive by
+  construction. The erased proof checks `ot > 0` before subtraction and `op < s` **or** `op < d`, as in PyTorch.
+  There is no empty-batch case or runtime `output_size` override.
+
+For example, `T.ConvTranspose1d(1n, 2n, 1n, 1n, 2n, 3n, 1n, 1n, 0n, 1n, {==})` is depthwise with three channels:
+`k=3, s=2, p=1, d=1, op=1` takes four time steps to eight. [`demo/convtranspose1d_probe.bend`](../demo/convtranspose1d_probe.bend)
+runs it through the same `Layer` forward, backward and step as the grouped and dense cases.
+
 ## Fast layers (`fast.bend`)
 
 [`fast.bend`](fast.bend) has `LinearF`, `LinearFirstF` and `LinearNBF`: `Linear`, `LinearFirst` and `LinearNB` with
@@ -157,7 +177,7 @@ caught by it (`make mutate`).
 [`gpu.bend`](gpu.bend) runs a whole training step as bangs (`!` calls), which run on the GPU in a binary built with CUDA
 (`CUDA_HOME=... bend x.bend -o x`) and on the CPU threads otherwise: `LinearF`, `LinearFirstF` and `LinearNBF` with their
 three products from bend-ml-tensor-gpu, and their optimizer step; SiLU, GELUErf, Mul2, Add2, Residual, Tile, `Mat.dup`, `Mat.sum2`,
-RMSNorm, GroupNorm, RoPE, RoPE2d, Attention, FullAttention, Embedding, CrossEntropy, Conv1d (`im2col1d`, grouped forward/backward, `col2im1d` and the layer, on the device), Conv2d (`im2col`, `col2im` and the layer, on the device), Conv2dNB and MaxPool2d. The names are `fast.bend`'s (which has `main.bend`'s
+RMSNorm, GroupNorm, RoPE, RoPE2d, Attention, FullAttention, Embedding, CrossEntropy, Conv1d (`im2col1d`, grouped forward/backward, `col2im1d` and the layer, on the device), ConvTranspose1d and ConvTranspose1dNB (grouped products and window operations on the device), Conv2d (`im2col`, `col2im` and the layer, on the device), Conv2dNB and MaxPool2d. The names are `fast.bend`'s (which has `main.bend`'s
 RMSNorm, RoPE, Attention, Embedding and CrossEntropy under the same names), so a program switches by its import line:
 
 ```python
@@ -389,6 +409,7 @@ them to F32's precision is tested against PyTorch, not proved.
 | `mp_count` | The MaxPool output count: when the surplus `h - k` is `q·s + r` with `r < s` (written `s = 1 + r + a`), `(h - k)/s + 1 = q + 1` — `q` whole windows fit and the next start is past the surplus. The proof is `div_blocks` (the `q` whole blocks of `s`) then `div_rest` (the `r` left over do not complete another one), the same two lemmas as `gqa_head`. |
 | `mp_scatter` | The two spellings of the MaxPool backward's write cell name the same number: `mp_flat`'s `(image·h·w + plane)·c + ch` equals the image base `image·h·w·c + ch` plus `plane·c`, where `plane = (row + ky)·w + (col + kx)` — the cell the forward's window entry reads. The proof is distributivity (`mul_dist`) and regrouping; it needs no bound on `ky` or `kx`. That the write actually stays inside that output's window is a test (the all-below-`-1e38` case among them), not a claim of this law. |
 | `im2col1d_rows` | `im2col1d`'s gathered patch matrix has `g·n·ot` rows (one block of `n·ot` sequence positions per group) and `cg·k` columns, so the flat list behind the `Mat` holds `g·n·ot·cg·k` numbers, for every batch size, sequence length, group count, channels per group, kernel size, padding, stride and dilation. The proof follows `gather1d` just as `im2col_rows` follows `gather`: each fuel step conses one number (`gather1d_len`) and `gl_out`'s reverse keeps the length (`rev_len`). |
+| `convtranspose1d_length` | For any sizes accepted by the transposed convolution, adding the two cropped borders back to the output length recovers `(t-1)·s + d·(k-1) + 1 + op`. The constructor checks the borders are smaller than that span, so natural-number subtraction cannot silently round a negative length up to zero. This proves the length, not the F32 sums. |
 | `conv1d_roundtrip_window` | The 1-D round trip at **any** group, stride, dilation and padding, per cell. Slot `(lc, kt)` of group `gr` at output position `(b, ox)` reads sequence cell `(b, ox·s + kt·d - p)`, channel `gr·cg + lc`, so `im2col1d` and `col2im1d` (both addressing through `p1_src`) name the same cell for every configuration — standard, dilated, strided, grouped and depthwise (`cg = 1, cog = 1`). The hypotheses are `k = 1 + kt + a` (`kt < k`) and `ox·s + kt·d = p + tx` (inside the sequence). The proof decodes `lc·k + kt` via `div_blocks`/`div_rest` and cancels `p` via `sub_self_add`. Numbers for all five patterns are exact against PyTorch (`reference/conv1d_check.py`). |
 | `conv1d_c1len_exact`, `conv1d_c1len_pos`, `conv1d_c1out_exact` | Under `Conv1d`'s compile-time guard `2p < eff_k + ts` (`True == Nat.is_lt(2·p, eff_k + ts)`), `c1len`'s `Nat.sub` never truncates (`c1len + 2p = eff_k + ts`), the input sequence length is strictly positive (`0 < c1len`, ruling out degenerate `t = 0`), and the output length `c1out` is `ts / s + 1` (the padded surplus `ts` reaches `ocount` intact). Invalid geometries with `2p >= eff_k + ts` fail at compile time ([`tests/bad_conv1d.bend`](../tests/bad_conv1d.bend)). |
 | `conv1d_slot_decode`, `conv1d_kt_lt`, `conv1d_ok_pos_in`, `conv1d_ok_tx_in` | Bridge any runtime patch slot `i`, positive kernel `k = 1 + k1` and true mask `p1_ok(i, ox, t, k, p, s, d) == True` directly to `conv1d_roundtrip_window`'s hypotheses and the upper sequence bound: `i = p1_lc(i, k)·k + p1_kt(i, k)` (by `Nat.divmod.go` conservation), `p1_kt(i, k) < k` (via `c1_kt_lt`'s exact remainder-plus-slack decomposition), `ox·s + p1_kt(i, k)·d = p + p1_ix(...)` (from `p1_ok`'s lower-bound check, cancelling `Nat.sub`), and `p1_ix(...) < t` (from `p1_ok`'s upper-bound check). In `PROOF.bend`, `c1_window_from_ok` composes these witnesses to invoke `conv1d_roundtrip_window` directly without extra assumptions. |
