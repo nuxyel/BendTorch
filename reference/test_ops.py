@@ -18,6 +18,9 @@ import torch.nn.functional as F
 import erf_model
 from oracle import bits_equal, close, run, write_f32, write_u8
 
+# one thread, as the other references: PyTorch's reductions then take one order, run after run
+torch.set_num_threads(1)
+
 EPS = 1e-5
 EDGE_OPS = {"relu", "sigmoid", "tanh", "silu", "gelu", "gelu_erf"}
 # the row-wise layers, softmax inside attention and the losses meet the edge cases a row at a time (ROW_EDGE)
