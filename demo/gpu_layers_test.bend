@@ -6,12 +6,12 @@
 #   Embedding (rows and gradient), CrossEntropy (loss and gradient), attention at small and odd sizes, GroupNorm,
 #   FullAttention at SmolLM2's sizes and at small sizes, Conv2d at a small odd shape and at a realistic one, GELUErf's y
 #   and its dx (inputs in [-6, 6), every piece of erf), Tile's y and its dx, RoPE2d's y and its dx, Conv2dNB,
-#   MaxPool2d, Conv1d (grouped+strided+dilated and depthwise k=7)
+#   MaxPool2d, Conv1d (grouped+strided+dilated and depthwise k=7), ConvTranspose1d (with its bias, and grouped without)
 # With `+RTS --gpu off -RTS` or without CUDA every case is 0 (the same bits). On the GPU, SiLU, attention, full attention,
 # cross-entropy and GELUErf's gradient take CUDA's float exp, whose last bit can differ from the host's: 1 ulp is accepted
 # for an exponential (my decision, 2026-10-18), and the differences that follow from it downstream are what this test
 # shows; every other case is 0.
-#   gpu_layers_test        every case, one line          gpu_layers_test <k>   case k alone (0..25, in the order above)
+#   gpu_layers_test        every case, one line          gpu_layers_test <k>   case k alone (0..26, in the order above)
 import Base
 import ../torch/main.bend as T
 import ../torch/gpu.bend as G
@@ -437,18 +437,54 @@ def conv1d_dw() -> U32:
 def conv1d() -> U32:
   u32_max(conv1d_grp(), conv1d_dw())
 
+# ---- ConvTranspose1d: with its bias (stride 4, dilation 2, output_padding 3), and grouped without it (non-zero initial
+# gradients); the shapes are reference/convtranspose1d_check.py's "holes" and "grouped" ----
+
+def c_wb(a: T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, b: T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>) -> U32:
+  match a b:
+    case T.Two{w1, b1} T.Two{w2, b2}: u32_max(dm(2n, 4n, w1, w2), dm(1n, 4n, b1, b2))
+
+def c_ct1b(a: RR<T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, TA.Mat<6n, 2n>, TA.Mat<24n, 4n>>,
+  b: RR<T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, TA.Mat<6n, 2n>, TA.Mat<24n, 4n>>) -> U32:
+  match a b:
+    case RR{y1, d1x, g1p} RR{y2, d2x, g2p}:
+      max3(dm(24n, 4n, y1, y2), dm(6n, 2n, d1x, d2x), c_wb(g1p, g2p))
+
+def ct1_bias() -> U32:
+  c_ct1b(
+    run(~T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, ~TA.Mat<6n, 2n>, ~TA.Mat<24n, 4n>, ~T.Two<TA.Mat<6n, 2n>, Unit>, ~T.ConvTranspose1d(2n, 1n, 1n, 2n, 1n, 2n, 1n, 3n, 1n, 3n, {==}), T.Two{mat(2n, 4n, 231), mat(1n, 4n, 232)}, mat(6n, 2n, 233), mat(24n, 4n, 234), T.Two{mat(2n, 4n, 235), mat(1n, 4n, 236)}),
+    run(~T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, ~TA.Mat<6n, 2n>, ~TA.Mat<24n, 4n>, ~T.Two<TA.Mat<6n, 2n>, Unit>, ~G.ConvTranspose1d(2n, 1n, 1n, 2n, 1n, 2n, 1n, 3n, 1n, 3n, {==}), T.Two{mat(2n, 4n, 231), mat(1n, 4n, 232)}, mat(6n, 2n, 233), mat(24n, 4n, 234), T.Two{mat(2n, 4n, 235), mat(1n, 4n, 236)}))
+
+def c_ct1nb(a: RR<TA.Mat<4n, 12n>, TA.Mat<6n, 4n>, TA.Mat<10n, 6n>>, b: RR<TA.Mat<4n, 12n>, TA.Mat<6n, 4n>, TA.Mat<10n, 6n>>) -> U32:
+  match a b:
+    case RR{y1, d1x, g1p} RR{y2, d2x, g2p}:
+      max3(dm(10n, 6n, y1, y2), dm(6n, 4n, d1x, d2x), dm(4n, 12n, g1p, g2p))
+
+def ct1_grouped() -> U32:
+  c_ct1nb(
+    run(~TA.Mat<4n, 12n>, ~TA.Mat<6n, 4n>, ~TA.Mat<10n, 6n>, ~TA.Mat<6n, 4n>, ~T.ConvTranspose1dNB(2n, 1n, 2n, 3n, 3n, 2n, 2n, 1n, 0n, 1n, {==}), mat(4n, 12n, 241), mat(6n, 4n, 242), mat(10n, 6n, 243), mat(4n, 12n, 244)),
+    run(~TA.Mat<4n, 12n>, ~TA.Mat<6n, 4n>, ~TA.Mat<10n, 6n>, ~TA.Mat<6n, 4n>, ~G.ConvTranspose1dNB(2n, 1n, 2n, 3n, 3n, 2n, 2n, 1n, 0n, 1n, {==}), mat(4n, 12n, 241), mat(6n, 4n, 242), mat(10n, 6n, 243), mat(4n, 12n, 244)))
+
+def convtranspose1d() -> U32:
+  u32_max(ct1_bias(), ct1_grouped())
+
 # every case, on one line
 def all_cases() -> IO(Unit):
-  IO.print(U32.show(silu()) ++ " " ++ U32.show(mul2()) ++ " " ++ U32.show(sumdup()) ++ " " ++ U32.show(rms()) ++ " " ++ U32.show(rope()) ++ " " ++ U32.show(attn()) ++ " " ++ U32.show(step(T.SGD{0.01}, 0n)) ++ " " ++ U32.show(step(T.Momentum{0.01, 0.9}, 1n)) ++ " " ++ U32.show(step(T.Opt.at(T.CAdamW{0.001, 0.9, 0.999, 0.00000001, 0.01, 0.1, 0.001}, 0.1, 0.001), 2n)) ++ " " ++ U32.show(mse()) ++ " " ++ U32.show(emb()) ++ " " ++ U32.show(ce()) ++ " " ++ U32.show(attn_small()) ++ " " ++ U32.show(gn()) ++ " " ++ U32.show(attnf()) ++ " " ++ U32.show(attnf_small()) ++ " " ++ U32.show(conv2d()) ++ " " ++ U32.show(gelue_y()) ++ " " ++ U32.show(gelue_dx()) ++ " " ++ U32.show(tile_y()) ++ " " ++ U32.show(tile_dx()) ++ " " ++ U32.show(rope2_y()) ++ " " ++ U32.show(rope2_dx()) ++ " " ++ U32.show(convnb()) ++ " " ++ U32.show(maxpool()) ++ " " ++ U32.show(conv1d()))
+  IO.print(U32.show(silu()) ++ " " ++ U32.show(mul2()) ++ " " ++ U32.show(sumdup()) ++ " " ++ U32.show(rms()) ++ " " ++ U32.show(rope()) ++ " " ++ U32.show(attn()) ++ " " ++ U32.show(step(T.SGD{0.01}, 0n)) ++ " " ++ U32.show(step(T.Momentum{0.01, 0.9}, 1n)) ++ " " ++ U32.show(step(T.Opt.at(T.CAdamW{0.001, 0.9, 0.999, 0.00000001, 0.01, 0.1, 0.001}, 0.1, 0.001), 2n)) ++ " " ++ U32.show(mse()) ++ " " ++ U32.show(emb()) ++ " " ++ U32.show(ce()) ++ " " ++ U32.show(attn_small()) ++ " " ++ U32.show(gn()) ++ " " ++ U32.show(attnf()) ++ " " ++ U32.show(attnf_small()) ++ " " ++ U32.show(conv2d()) ++ " " ++ U32.show(gelue_y()) ++ " " ++ U32.show(gelue_dx()) ++ " " ++ U32.show(tile_y()) ++ " " ++ U32.show(tile_dx()) ++ " " ++ U32.show(rope2_y()) ++ " " ++ U32.show(rope2_dx()) ++ " " ++ U32.show(convnb()) ++ " " ++ U32.show(maxpool()) ++ " " ++ U32.show(conv1d()) ++ " " ++ U32.show(convtranspose1d()))
 
-# case k alone (0 = SiLU .. 24 = MaxPool2d, 25 = Conv1d). In the line above, a case's bangs can follow host work in the same
+# case k alone (0 = SiLU .. 24 = MaxPool2d, 25 = Conv1d, 26 = ConvTranspose1d). In the line above, a case's bangs can follow host work in the same
 # evaluation and then run on the CPU threads: under nsys, the whole line made 15 bangs on the device, and cross-entropy
 # read 0 ulps there against 4 alone. So make gpu runs each case as its own program (nsys: every case's bangs on the
 # device, 2026-10-21).
+def one_26(k: Nat) -> U32:
+  match k:
+    case 0n: convtranspose1d()
+    case 1n+q: 4294967295
+
 def one_25(k: Nat) -> U32:
   match k:
     case 0n: conv1d()
-    case 1n+q: 4294967295
+    case 1n+q: one_26(q)
 
 def one_24(k: Nat) -> U32:
   match k:
