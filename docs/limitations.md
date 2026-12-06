@@ -189,7 +189,9 @@ Numbers marked "busy machine" were taken with other jobs running and are a first
   The batch, both channels per group and both sequence lengths must be nonempty. Kernel, stride, dilation, symmetric
   padding and right `output_padding` are fixed by the constructor; no runtime `output_size` argument. The GPU lane
   runs the grouped products and window operations on device; output bias addition and its column sum use the shared
-  matrix operations. `make gpu-convtranspose1d` checks the numbers on CUDA; it is not a throughput benchmark.
+  matrix operations. `make gpu-convtranspose1d` checks the numbers on CUDA; it is not a throughput benchmark. Both
+  passes and the gradient give `main.bend`'s bits on the GPU and on 1 and 16 CPU threads (`demo/gpu_layers_test.bend`,
+  case 26: the bias form at stride 4, dilation 2 and output_padding 3, and the grouped form without it).
 - Gradient accumulation (`Train.accumulate`, `Train.flush`, #36) relies on every backward pass adding into the
   gradient it receives, the layer protocol. It is tested against PyTorch on a 7-6-3 MLP (`reference/test_accum.py`),
   and over the three lanes on five small models (`demo/accum_lanes.bend`: LinearFirst, Linear, LinearNB, RMSNorm,
