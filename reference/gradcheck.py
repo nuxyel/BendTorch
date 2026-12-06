@@ -18,7 +18,7 @@ import sys
 
 ROOT = __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 TOL = 1e-3
-LAYERS = ("lin", "ln", "gn")
+LAYERS = ("lin", "ln", "gn", "cv", "mp")
 
 
 def f32(word):

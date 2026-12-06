@@ -104,9 +104,24 @@ def lin_pl(r: T.PL<T.Lin<3n, 2n>>) -> T.Lin<3n, 2n>:
     case T.PL{p, xs}:
       p
 
+def lin_pof4(r: T.PA<T.Lin<3n, 2n>>) -> T.Lin<3n, 2n>:
+  match r:
+    case T.PA{p, xs, off}:
+      p
+
+def lin_pof3(p: T.Lin<3n, 2n>, m: TA.Mat<1n, Nat.mul(2n, Nat.add(1n, 3n))>) -> T.Lin<3n, 2n>:
+  match m:
+    case TA.Mat{a}:
+      lin_pof4(T.Layer.load(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l(), p, a, 0))
+
+def lin_pof2(+j: Nat, +v: F32, r: T.PL<T.Lin<3n, 2n>>) -> T.Lin<3n, 2n>:
+  match r:
+    case T.PL{p, xs}:
+      lin_pof3(p, TA.Mat.from_list(1n, Nat.mul(2n, Nat.add(1n, 3n)), pert(j, v, xs)))
+
 def lin_p() -> T.Lin<3n, 2n>:
-  lin_pl(T.Layer.dump(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l(),
-    T.Layer.init(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l())))
+  lin_pof3(T.Layer.zeros(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l()),
+    TA.Mat.from_list(1n, Nat.mul(2n, Nat.add(1n, 3n)), vals(Nat.mul(2n, Nat.add(1n, 3n)), 1n)))
 
 def lin_plxs(r: T.PL<T.Lin<3n, 2n>>) -> List<&2, F32>:
   match r:
@@ -151,21 +166,6 @@ def lin_nx(+k: Nat, +j: Nat) -> List<&2, F32>:
       Nil{}
     case 1n+q:
       Con{lin_nxj(j), lin_nx(q, Nat.add(j, 1n))}
-
-def lin_pof4(r: T.PA<T.Lin<3n, 2n>>) -> T.Lin<3n, 2n>:
-  match r:
-    case T.PA{p, xs, off}:
-      p
-
-def lin_pof3(p: T.Lin<3n, 2n>, m: TA.Mat<1n, Nat.mul(2n, Nat.add(1n, 3n))>) -> T.Lin<3n, 2n>:
-  match m:
-    case TA.Mat{a}:
-      lin_pof4(T.Layer.load(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l(), p, a, 0))
-
-def lin_pof2(+j: Nat, +v: F32, r: T.PL<T.Lin<3n, 2n>>) -> T.Lin<3n, 2n>:
-  match r:
-    case T.PL{p, xs}:
-      lin_pof3(p, TA.Mat.from_list(1n, Nat.mul(2n, Nat.add(1n, 3n)), pert(j, v, xs)))
 
 def lin_pof(+j: Nat, +v: F32) -> T.Lin<3n, 2n>:
   lin_pof2(j, v, T.Layer.dump(T.Lin<3n, 2n>, TA.Mat<lin_n(), lin_i()>, TA.Mat<lin_n(), lin_o()>, TA.Mat<lin_n(), lin_i()>, lin_l(), lin_p()))
@@ -468,8 +468,205 @@ def gn_check(u: Unit) -> IO(Unit):
     show_dx("gn", errs(lst(gn_n(), gn_i(), gn_gx()), gn_nx(Nat.mul(gn_n(), gn_i()), 0n), 0.0, 0.0))
     show_dp("gn", errs(gn_gp(), gn_np(Nat.mul(2n, 3n), 0n), 0.0, 0.0))
 
+# ---------------------------------------------------------------- Conv2d: im2col then y = col·Wᵀ + b
+# 1 image of 4x4, 2 channels, 2 outputs, 3x3 kernel, padding 1, stride 1 (hs = h + 2p - k = 3)
+
+def cv_n() -> Nat: 1n
+def cv_c() -> Nat: 2n
+def cv_co() -> Nat: 2n
+def cv_k() -> Nat: 3n
+def cv_hs() -> Nat: 3n
+def cv_ws() -> Nat: 3n
+def cv_pad() -> Nat: 1n
+def cv_xr() -> Nat: Nat.mul(cv_n(), T.chw(cv_k(), cv_hs(), cv_ws(), cv_pad()))
+def cv_yr() -> Nat: Nat.mul(cv_n(), T.cohw(cv_k(), cv_hs(), cv_ws(), cv_pad(), 0n))
+def cv_kk() -> Nat: T.ckk(cv_c(), cv_k())
+
+def cv_l() -> T.Layer<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>>:
+  T.Conv2d(cv_n(), cv_c(), cv_co(), cv_k(), cv_hs(), cv_ws(), cv_pad(), 0n, 0n, {==}, {==})
+
+def cv_pl(r: T.PL<T.Lin<cv_kk(), cv_co()>>) -> T.Lin<cv_kk(), cv_co()>:
+  match r:
+    case T.PL{p, xs}:
+      p
+
+def cv_plxs(r: T.PL<T.Lin<cv_kk(), cv_co()>>) -> List<&2, F32>:
+  match r:
+    case T.PL{p, xs}:
+      xs
+
+def cv_pof4(r: T.PA<T.Lin<cv_kk(), cv_co()>>) -> T.Lin<cv_kk(), cv_co()>:
+  match r:
+    case T.PA{p, xs, off}:
+      p
+
+def cv_pof3(p: T.Lin<cv_kk(), cv_co()>, m: TA.Mat<1n, Nat.mul(cv_co(), Nat.add(1n, cv_kk()))>) -> T.Lin<cv_kk(), cv_co()>:
+  match m:
+    case TA.Mat{a}:
+      cv_pof4(T.Layer.load(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), p, a, 0))
+
+def cv_pof2(+j: Nat, +v: F32, r: T.PL<T.Lin<cv_kk(), cv_co()>>) -> T.Lin<cv_kk(), cv_co()>:
+  match r:
+    case T.PL{p, xs}:
+      cv_pof3(p, TA.Mat.from_list(1n, Nat.mul(cv_co(), Nat.add(1n, cv_kk())), pert(j, v, xs)))
+
+def cv_p() -> T.Lin<cv_kk(), cv_co()>:
+  cv_pof3(T.Layer.zeros(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l()),
+    TA.Mat.from_list(1n, Nat.mul(cv_co(), Nat.add(1n, cv_kk())), vals(Nat.mul(cv_co(), Nat.add(1n, cv_kk())), 1n)))
+
+def cv_pxs() -> List<&2, F32>:
+  cv_plxs(T.Layer.dump(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), cv_p()))
+
+def cv_xs() -> List<&2, F32>:
+  vals(Nat.mul(cv_xr(), cv_c()), 0n)
+
+def cv_dl() -> List<&2, F32>:
+  vals(Nat.mul(cv_yr(), cv_co()), 3n)
+
+def cv_x() -> TA.Mat<cv_xr(), cv_c()>:
+  TA.Mat.from_list(cv_xr(), cv_c(), cv_xs())
+
+def cv_dy() -> TA.Mat<cv_yr(), cv_co()>:
+  TA.Mat.from_list(cv_yr(), cv_co(), cv_dl())
+
+def cv_f(r: T.Fwd<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>>) -> TA.Mat<cv_yr(), cv_co()>:
+  match r:
+    case T.Fwd{pp, y, ss}:
+      y
+
+def cv_y(p: T.Lin<cv_kk(), cv_co()>, x: TA.Mat<cv_xr(), cv_c()>) -> TA.Mat<cv_yr(), cv_co()>:
+  cv_f(T.Layer.fwd(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), p, x))
+
+def cv_L(p: T.Lin<cv_kk(), cv_co()>, x: TA.Mat<cv_xr(), cv_c()>) -> F32:
+  dota(cv_dl(), lst(cv_yr(), cv_co(), cv_y(p, x)), 0.0)
+
+def cv_nxj(+j: Nat) -> F32:
+  +v = cell_of(j, cv_xs())
+  ((cv_L(cv_p(), TA.Mat.from_list(cv_xr(), cv_c(), pert(j, (v + eps() : F32), cv_xs())))
+    - cv_L(cv_p(), TA.Mat.from_list(cv_xr(), cv_c(), pert(j, (v - eps() : F32), cv_xs()))) : F32)
+    / (2.0 * eps() : F32) : F32)
+
+def cv_nx(+k: Nat, +j: Nat) -> List<&2, F32>:
+  match k:
+    case 0n:
+      Nil{}
+    case 1n+q:
+      Con{cv_nxj(j), cv_nx(q, Nat.add(j, 1n))}
+
+def cv_pof(+j: Nat, +v: F32) -> T.Lin<cv_kk(), cv_co()>:
+  cv_pof2(j, v, T.Layer.dump(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), cv_p()))
+
+def cv_npj(+j: Nat) -> F32:
+  +v = cell_of(j, cv_pxs())
+  ((cv_L(cv_pof(j, (v + eps() : F32)), cv_x()) - cv_L(cv_pof(j, (v - eps() : F32)), cv_x()) : F32)
+    / (2.0 * eps() : F32) : F32)
+
+def cv_np(+k: Nat, +j: Nat) -> List<&2, F32>:
+  match k:
+    case 0n:
+      Nil{}
+    case 1n+q:
+      Con{cv_npj(j), cv_np(q, Nat.add(j, 1n))}
+
+def cv_st2(r: T.Fwd<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>>) -> TA.Mat<cv_yr(), cv_kk()>:
+  match r:
+    case T.Fwd{pp, y, ss}:
+      ss
+
+def cv_bwd() -> T.Bwd<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>>:
+  T.Layer.bwd(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), cv_p(),
+    cv_st2(T.Layer.fwd(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), cv_p(), cv_x())),
+    cv_dy(), T.Layer.zeros(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l()))
+
+def cv_gx2(r: T.Bwd<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>>) -> TA.Mat<cv_xr(), cv_c()>:
+  match r:
+    case T.Bwd{p, dx, g}:
+      dx
+
+def cv_gp2(r: T.Bwd<T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>>) -> T.Lin<cv_kk(), cv_co()>:
+  match r:
+    case T.Bwd{p, dx, g}:
+      g
+
+def cv_check(u: Unit) -> IO(Unit):
+  do IO<Unit>:
+    show_dx("cv", errs(lst(cv_xr(), cv_c(), cv_gx2(cv_bwd())), cv_nx(Nat.mul(cv_xr(), cv_c()), 0n), 0.0, 0.0))
+    show_dp("cv", errs(cv_plxs(T.Layer.dump(T.Lin<cv_kk(), cv_co()>, TA.Mat<cv_xr(), cv_c()>, TA.Mat<cv_yr(), cv_co()>, TA.Mat<cv_yr(), cv_kk()>, cv_l(), cv_gp2(cv_bwd()))),
+      cv_np(Nat.mul(cv_co(), Nat.add(1n, cv_kk())), 0n), 0.0, 0.0))
+
+# ---------------------------------------------------------------- MaxPool2d: no parameters, only dX
+# 1 image of 4x4, 2 channels, 2x2 window, stride 2
+
+def mp_c() -> Nat: 2n
+def mp_h() -> Nat: 4n
+def mp_w() -> Nat: 4n
+def mp_k() -> Nat: 2n
+def mp_xr() -> Nat: Nat.mul(mp_h(), mp_w())
+def mp_yr() -> Nat: T.mp_ohw(mp_h(), mp_w(), mp_k(), 2n)
+
+def mp_l() -> T.Layer<Unit, TA.Mat<mp_xr(), mp_c()>, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>>:
+  T.MaxPool2d(1n, mp_c(), Nat.sub(mp_h(), mp_k()), Nat.sub(mp_w(), mp_k()), mp_k(), 1n)
+
+def mp_xs() -> List<&2, F32>:
+  vals(Nat.mul(mp_xr(), mp_c()), 0n)
+
+def mp_dl() -> List<&2, F32>:
+  vals(Nat.mul(mp_yr(), mp_c()), 3n)
+
+def mp_x() -> TA.Mat<mp_xr(), mp_c()>:
+  TA.Mat.from_list(mp_xr(), mp_c(), mp_xs())
+
+def mp_dy() -> TA.Mat<mp_yr(), mp_c()>:
+  TA.Mat.from_list(mp_yr(), mp_c(), mp_dl())
+
+def mp_f(r: T.Fwd<Unit, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>>) -> TA.Mat<mp_yr(), mp_c()>:
+  match r:
+    case T.Fwd{pp, y, ss}:
+      y
+
+def mp_y(x: TA.Mat<mp_xr(), mp_c()>) -> TA.Mat<mp_yr(), mp_c()>:
+  mp_f(T.Layer.fwd(Unit, TA.Mat<mp_xr(), mp_c()>, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>, mp_l(), Unit{}, x))
+
+def mp_L(x: TA.Mat<mp_xr(), mp_c()>) -> F32:
+  dota(mp_dl(), lst(mp_yr(), mp_c(), mp_y(x)), 0.0)
+
+def mp_nxj(+j: Nat) -> F32:
+  +v = cell_of(j, mp_xs())
+  ((mp_L(TA.Mat.from_list(mp_xr(), mp_c(), pert(j, (v + eps() : F32), mp_xs())))
+    - mp_L(TA.Mat.from_list(mp_xr(), mp_c(), pert(j, (v - eps() : F32), mp_xs()))) : F32)
+    / (2.0 * eps() : F32) : F32)
+
+def mp_nx(+k: Nat, +j: Nat) -> List<&2, F32>:
+  match k:
+    case 0n:
+      Nil{}
+    case 1n+q:
+      Con{mp_nxj(j), mp_nx(q, Nat.add(j, 1n))}
+
+def mp_st2(r: T.Fwd<Unit, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>>) -> TA.Mat<mp_xr(), mp_c()>:
+  match r:
+    case T.Fwd{pp, y, ss}:
+      ss
+
+def mp_bwd() -> T.Bwd<Unit, TA.Mat<mp_xr(), mp_c()>>:
+  T.Layer.bwd(Unit, TA.Mat<mp_xr(), mp_c()>, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>, mp_l(), Unit{},
+    mp_st2(T.Layer.fwd(Unit, TA.Mat<mp_xr(), mp_c()>, TA.Mat<mp_yr(), mp_c()>, TA.Mat<mp_xr(), mp_c()>, mp_l(), Unit{}, mp_x())),
+    mp_dy(), Unit{})
+
+def mp_gx2(r: T.Bwd<Unit, TA.Mat<mp_xr(), mp_c()>>) -> TA.Mat<mp_xr(), mp_c()>:
+  match r:
+    case T.Bwd{p, dx, g}:
+      dx
+
+def mp_check(u: Unit) -> IO(Unit):
+  do IO<Unit>:
+    show_dx("mp", errs(lst(mp_xr(), mp_c(), mp_gx2(mp_bwd())), mp_nx(Nat.mul(mp_xr(), mp_c()), 0n), 0.0, 0.0))
+    show_dp("mp", errs(Nil{}, Nil{}, 0.0, 0.0))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     lin_check(Unit{})
     ln_check(Unit{})
     gn_check(Unit{})
+    cv_check(Unit{})
+    mp_check(Unit{})
