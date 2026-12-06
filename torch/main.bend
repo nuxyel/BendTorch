@@ -4574,64 +4574,59 @@ def mp_win(+left: Nat, +row: Nat, +col: Nat, +w: Nat, +k: Nat, +base: Nat, +c: N
         Array.get(F32, d, U32.from_nat(Nat.add(base, Nat.mul(nidx, c)))))
 
 type MPF is Type:
-  MPF{d: Array<F32>, ys: List<&2, F32>}
+  MPF{d: Array<F32>, o: Array<F32>}
 
 # the loop carries the scan's result in `m`, so the computed MPM is matched as a parameter
-def mp_f_go(+fuel: Nat, +left: Nat, +t: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
-    +ohw: Nat, +ow: Nat, first: Bool, m: MPM, +ys: List<&2, F32>) -> MPF:
-  match fuel:
-    case 0n:
-      match m:
-        case MPM{d, v, i}:
-          MPF{d, ys}
-    case 1n+f:
-      match left:
-        case 0n:
-          match m:
-            case MPM{d, v, i}:
-              MPF{d, ys}
-        case 1n:
-          match first:
-            case True{}:
-              match m:
-                case MPM{d, v, i}:
-                  +row = mp_row(c, ohw, ow, s1, t)
-                  +col = mp_col(c, ohw, ow, s1, t)
-                  +base = mp_base(c, h, w, ohw, t)
-                  mp_f_go(f, 1n, t, c, h, w, k, s1, ohw, ow, False{},
-                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
-                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))), ys)
-            case False{}:
-              match m:
-                case MPM{d2, best, plane}:
-                  MPF{d2, Con{best, ys}}
-        case 2n+q:
-          match first:
-            case True{}:
-              match m:
-                case MPM{d, v, i}:
-                  +row = mp_row(c, ohw, ow, s1, t)
-                  +col = mp_col(c, ohw, ow, s1, t)
-                  +base = mp_base(c, h, w, ohw, t)
-                  mp_f_go(f, 2n+q, t, c, h, w, k, s1, ohw, ow, False{},
-                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
-                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))), ys)
-            case False{}:
-              match m:
-                case MPM{d2, best, plane}:
-                  +t2 = Nat.add(t, 1n)
-                  +row2 = mp_row(c, ohw, ow, s1, t2)
-                  +col2 = mp_col(c, ohw, ow, s1, t2)
-                  +base2 = mp_base(c, h, w, ohw, t2)
-                  mp_f_go(f, 1n+q, t2, c, h, w, k, s1, ohw, ow, False{},
-                    mp_win(Nat.mul(k, k), row2, col2, w, k, base2, c, 0n, 0n, True{}, 0.0, 0n,
-                      Array.get(F32, d2, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t2)))),
-                    Con{best, ys})
+# ---- the same pooling walk, with one counter: the flat cell of the window's first number ----
+# (image, oy, ox, ch) advance that counter by 1, s1·c, s1·w·c and h·w·c, so a cell costs no division.
+# mp_win is unchanged; with row = col = 0 its nidx is ky·w + kx and its reads are origin + nidx·c.
+type MPA is Type:
+  MPA{d: Array<F32>, o: Array<F32>}
+
+def mp2_cell(m: MPM, +idx: U32, o: Array<F32>) -> MPA:
+  match m:
+    case MPM{d, v, i}:
+      MPA{d, Array.set(F32, o, idx, v)}
+
+def mp2_ch(+fuel: Nat, +origin: Nat, +idx: U32, +c: Nat, +w: Nat, +k: Nat, r: MPA) -> MPA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q MPA{d, o}:
+      mp2_ch(q, Nat.add(origin, 1n), (idx + 1 : U32), c, w, k,
+        mp2_cell(mp_win(Nat.mul(k, k), 0n, 0n, w, k, origin, c, 0n, 0n, True{}, 0.0, 0n,
+          Array.get(F32, d, U32.from_nat(origin))), idx, o))
+
+def mp2_ox(+fuel: Nat, +ox: Nat, +origin: Nat, +idx: U32, +c: Nat, +w: Nat, +k: Nat, +s1: Nat, +ow: Nat, r: MPA) -> MPA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      mp2_ox(q, Nat.add(ox, 1n), Nat.add(origin, Nat.mul(s1, c)), (idx + U32.from_nat(c) : U32), c, w, k, s1, ow,
+        mp2_ch(c, origin, idx, c, w, k, rr))
+
+def mp2_oy(+fuel: Nat, +oy: Nat, +origin: Nat, +idx: U32, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat, +ow: Nat, r: MPA) -> MPA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      mp2_oy(q, Nat.add(oy, 1n), Nat.add(origin, Nat.mul(s1, Nat.mul(w, c))),
+        (idx + U32.from_nat(Nat.mul(ow, c)) : U32), c, h, w, k, s1, ow,
+        mp2_ox(ow, 0n, origin, idx, c, w, k, s1, ow, rr))
+
+def mp2_img(+fuel: Nat, +img: Nat, +origin: Nat, +idx: U32, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat, +ow: Nat, +oh: Nat, r: MPA) -> MPF:
+  match fuel r:
+    case 0n MPA{d, o}:
+      MPF{d, o}
+    case 1n+q rr:
+      mp2_img(q, Nat.add(img, 1n), Nat.add(origin, Nat.mul(h, Nat.mul(w, c))),
+        (idx + U32.from_nat(Nat.mul(oh, Nat.mul(ow, c))) : U32), c, h, w, k, s1, ow, oh,
+        mp2_oy(oh, 0n, origin, idx, c, h, w, k, s1, ow, rr))
 
 def mp_fwd_done(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +ohw: Nat, m: MPF) -> Fwd<Unit, TA.Mat<Nat.mul(n, ohw), c>, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
   match m:
-    case MPF{dx, ys}:
-      Fwd{Unit{}, TA.Mat.from_list(Nat.mul(n, ohw), c, List.reverse(&2, F32, ys)), TA.Mat{dx}}
+    case MPF{dx, o}:
+      Fwd{Unit{}, TA.Mat{o}, TA.Mat{dx}}
 
 def mp_fwd(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
     x: TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>) -> Fwd<Unit, TA.Mat<Nat.mul(n, mp_ohw(h, w, k, s1)), c>, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
@@ -4639,10 +4634,10 @@ def mp_fwd(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
     case TA.Mat{d}:
       +ohw = mp_ohw(h, w, k, s1)
       +ow = mp_ow(w, k, s1)
+      +oh = mp_oh(h, k, s1)
       mp_fwd_done(n, c, h, w, ohw,
-        mp_f_go(Nat.add(Nat.mul(Nat.mul(Nat.mul(n, ohw), c), 2n), 1n),
-          Nat.mul(Nat.mul(n, ohw), c), 0n, c, h, w, k, s1, ohw, ow, True{},
-          MPM{d, 0.0, 0n}, Nil{}))
+        mp2_img(n, 0n, 0n, (0 : U32), c, h, w, k, s1, ow, oh,
+          MPA{d, zeros_a(Nat.mul(Nat.mul(n, ohw), c))}))
 
 def mp_add(r: Array<F32> & F32, +i: U32, +v: F32) -> Array<F32>:
   match r:
