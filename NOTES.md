@@ -2864,3 +2864,37 @@ runs it after the merge, and `docs/limitations.md` says so.
   nothing skipped): 233 mutants, 233 as expected, 230 caught and the same three surviving by design (GPU
   cross-entropy's block size, packed AdamW's spare half-word, the 1-cell whole-tensor sum). It also covers #50 and
   #51, merged the same day. The README's badge, count and chart (`docs/media/mutants.mjs`) are redrawn at 233.
+
+## Release 3.0.0: the gates, and the matmul benchmark on an idle machine (2026-12-06)
+
+- At 6d040fe's code (Conv1d, ConvTranspose1d, MaxPool2d, the Conv2d guards, Rewire, `Layer.init`, the matmul benchmark,
+  ConvTranspose1d's GPU-layer case), Bend 2.0.40, Lean 4.34.0, on AC power: `make laws check bits corpus gpu smol
+  smol-gpu bits-smol reader check-js mutate-smol` green (corpus sha256 a9b9fa1cffdef55c, 2.1.0's, the same bits on 1
+  and 16 threads; mutate-smol 6 of 6), and `make gpu` on the RTX 4050 with the 27 GPU-layer cases.
+- `scripts/mutate.py` still wanted 26 zeros from `gpu_layers_test` and from `gpu_expcr.sh`, which print 27 since
+  ConvTranspose1d's case: every GPU-layer gate would have failed on the unmutated code too, so its mutants would have
+  read as caught for the wrong reason. Fixed (6d040fe) before the run. `make mutate` then: 233 mutants, 233 as
+  expected (230 caught, the same three surviving by design), in 78 minutes.
+- `make bench`, idle, the same day: MNIST epoch 1.5 s on 1 thread and 1.1 s on 16 (PyTorch 0.32 and 0.26); the
+  tiny Llama's step 0.7 and 0.8 ms (PyTorch 2.0 and 5.4); the SmolLM2-sized block's step 630 and 120 ms (PyTorch 107
+  and 48). Within noise of the README's table of 2026-11-07, so the release changes no speed I measure.
+- `make bench-matmul` (#51), idle, right after the mutation run had finished and two minutes of rest: one square
+  `A·Bᵀ`, median of five, alternated with PyTorch 2.14.1 on CPU, one thread pinned to CPU 3 or 16 threads:
+
+  | n | threads | par | Bend ms | Bend GFLOP/s | PyTorch ms |
+  |---:|---:|---:|---:|---:|---:|
+  | 1024 | 1 | 0 | 119 | 18.0 | 15.7 |
+  | 1024 | 1 | 4 | 135 | 15.9 | 15.7 |
+  | 1024 | 16 | 0 | 130 | 16.5 | 5.0 |
+  | 1024 | 16 | 2 | 76 | 28.3 | 4.6 |
+  | 1024 | 16 | 4 | 63 | 34.1 | 4.6 |
+  | 2048 | 1 | 0 | 948 | 18.1 | 124.5 |
+  | 2048 | 16 | 0 | 978 | 17.6 | 32.1 |
+  | 2048 | 16 | 2 | 1117 | 15.4 | 31.4 |
+  | 2048 | 16 | 4 | 632 | 27.2 | 30.7 |
+
+  On one thread PyTorch is 7.6x faster at both sizes; on 16, 14x at 1024 (par 4) and 21x at 2048 (par 4). A split
+  depth only pays with threads to run it: on one thread par 4 is 13% slower than par 0. At 2048 on 16 threads par 2 was
+  slower than par 0 (1117 against 978 ms) in this run and par 4 1.5x faster; I have not looked into why par 2 loses
+  there. The full table is in the run's output; the numbers in #51's description were taken on a busy machine and on
+  another CPU, so these replace them.
