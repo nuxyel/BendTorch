@@ -41,10 +41,14 @@ with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurem
 - **`Tile` as nearest upsampling** (#43): with the rows read as time steps, `Tile(len, f, c)` is
   `F.interpolate(scale_factor=f, mode="nearest")`. `reference/tile_check.py` now compares the probe with it as well,
   forward and backward (`0.000e+00`). No change to the layer.
-- **`ConvTranspose1d` and `ConvTranspose1dNB`**: trainable grouped transposed convolution in the CPU and GPU lanes,
-  with PyTorch weight order, stride, symmetric padding, dilation and output padding. `convtranspose1d_length` proves
-  the output-length formula under the constructor guard. `make check-convtranspose1d` compares both passes and an SGD
-  update with PyTorch; `make gpu-convtranspose1d` runs the same probe on CUDA.
+- **`ConvTranspose1d` and `ConvTranspose1dNB`** by @tryingET (#49, for #43): trainable grouped transposed
+  convolution in the CPU and GPU lanes, with PyTorch weight order, stride, symmetric padding, dilation and output
+  padding. `convtranspose1d_length` proves the output-length formula under the constructor guard. `make
+  check-convtranspose1d` compares both passes and an SGD update with PyTorch; `make gpu-convtranspose1d` runs the same
+  probe on CUDA, and `demo/gpu_layers_test.bend` (case 26) checks that `gpu.bend`'s two forms give `main.bend`'s bits,
+  forward, backward and gradient, on the RTX 4050 and on 1 and 16 CPU threads.
+- **A matmul benchmark** (#51, by @adeerkhan): `make bench-matmul` times one square `Mat.matmul_nt` at a size and split
+  depth beside the same product in PyTorch, both on one pinned thread and on 16, alternated, the median of five.
 
 ### Conv2d padding guards (#46)
 
