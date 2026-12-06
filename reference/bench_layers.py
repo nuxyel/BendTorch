@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, ".scratch", "bench_layers")
 MODES = ("ln", "rms", "gn", "attn", "full")
 THREADS = (1, 16)
-REPS = 5
+REPS = 7
 PIN_CPU = "3"
 ROWS, CH = 4096, 1024
 B, T, KV, G, HD = 8, 64, 4, 4, 64
@@ -44,28 +44,31 @@ def bend_once(binary, mode, threads):
 
 
 def torch_once(mode, tensors):
-    x, w, b, q, k, v = tensors
+    x, xg, w, b, q, k, v = tensors
     t0 = time.perf_counter()
     if mode == "ln":
         y = F.layer_norm(x, (CH,), w, b, 1e-5)
     elif mode == "rms":
-        y = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + 1e-5) * w
+        y = F.rms_norm(x, (CH,), w, 1e-5)
     elif mode == "gn":
-        y = F.group_norm(x.view(8, 512, CH).transpose(1, 2), 8, w, b, 1e-5)
+        y = F.group_norm(xg, 8, w, b, 1e-5)
     else:
         y = F.scaled_dot_product_attention(q, k, v, is_causal=(mode == "attn"), scale=SCALE)
-    y.sum()
     return (time.perf_counter() - t0) * 1e3
 
 
 def make_tensors():
     x = torch.ones(ROWS, CH)
+    # BendTorch's image layout is channels last, (n*hw) rows of c channels, so the
+    # fold to (N, C, H*W) is a view plus a transpose; each side is timed on its own
+    # layout, laid out once, outside the loop.
+    xg = x.view(8, 512, CH).transpose(1, 2).contiguous()
     w = torch.ones(CH)
     b = torch.zeros(CH)
     q = torch.ones(B, T, KV * G, HD)
     k = torch.ones(B, T, KV, HD).repeat_interleave(G, dim=2)
     v = torch.ones(B, T, KV, HD).repeat_interleave(G, dim=2)
-    return x, w, b, q, k, v
+    return x, xg, w, b, q, k, v
 
 
 def main():
