@@ -3660,6 +3660,104 @@ def add_if(ok: Bool, +src: U32, +v: F32, acc: Array<F32>) -> Array<F32>:
     case False{}:
       acc
 
+# ---- the same scatter, with counters instead of divisions ----
+#
+# col2im's reference is c2_go. This walks the patch cells in the same raster order (b, oy, ox, ch, ky, kx)
+# so every image cell receives its adds in the same order, and keeps the six indices as counters.
+type C2A is Type:
+  C2A{d: Array<F32>, a: Array<F32>}
+
+def c2_put(+ok: Bool, +src: U32, +v: F32, r: C2A) -> C2A:
+  match ok r:
+    case True{} C2A{d, a}:
+      C2A{d, add_at(src, v, a)}
+    case False{} C2A{d, a}:
+      C2A{d, a}
+
+def c2_read2(t: Array<F32> & F32, +ok: Bool, +src: U32, a: Array<F32>) -> C2A:
+  match t:
+    case Tuple{d, +v}:
+      c2_put(ok, src, v, C2A{d, a})
+
+def c2_read(+ok: Bool, +src: U32, +idx: U32, r: C2A) -> C2A:
+  match r:
+    case C2A{d, a}:
+      c2_read2(Array.get(F32, d, idx), ok, src, a)
+
+def c2_kx(+fuel: Nat, +kx: Nat, +b: Nat, +oy: Nat, +ox: Nat, +ch: Nat, +ky: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      +yy = Nat.add(Nat.mul(oy, s), ky)
+      +xx = Nat.add(Nat.mul(ox, s), kx)
+      c2_kx(q, Nat.add(kx, 1n), b, oy, ox, ch, ky, (idx + 1 : U32), h, w, c, k, p, s,
+        c2_read(Bool.and(Bool.and(Nat.is_le(p, yy), Nat.is_lt(Nat.sub(yy, p), h)),
+            Bool.and(Nat.is_le(p, xx), Nat.is_lt(Nat.sub(xx, p), w))),
+          U32.from_nat(Nat.add(Nat.mul(Nat.add(Nat.mul(Nat.add(Nat.mul(b, h), Nat.sub(yy, p)), w), Nat.sub(xx, p)), c), ch)),
+          idx, rr))
+
+def c2_ky(+fuel: Nat, +ky: Nat, +b: Nat, +oy: Nat, +ox: Nat, +ch: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      c2_ky(q, Nat.add(ky, 1n), b, oy, ox, ch, (idx + U32.from_nat(k) : U32), h, w, c, k, p, s,
+        c2_kx(k, 0n, b, oy, ox, ch, ky, idx, h, w, c, k, p, s, rr))
+
+def c2_ch(+fuel: Nat, +ch: Nat, +b: Nat, +oy: Nat, +ox: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      c2_ch(q, Nat.add(ch, 1n), b, oy, ox, (idx + U32.from_nat(Nat.mul(k, k)) : U32), h, w, c, k, p, s,
+        c2_ky(k, 0n, b, oy, ox, ch, idx, h, w, c, k, p, s, rr))
+
+def c2_ox(+fuel: Nat, +ox: Nat, +b: Nat, +oy: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      c2_ox(q, Nat.add(ox, 1n), b, oy, (idx + U32.from_nat(Nat.mul(c, Nat.mul(k, k))) : U32), h, w, c, k, p, s,
+        c2_ch(c, 0n, b, oy, ox, idx, h, w, c, k, p, s, rr))
+
+def c2_oy(+fuel: Nat, +oy: Nat, +b: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      c2_oy(q, Nat.add(oy, 1n), b,
+        (idx + U32.from_nat(Nat.mul(ocount(w, p, k, s), Nat.mul(c, Nat.mul(k, k)))) : U32),
+        h, w, c, k, p, s,
+        c2_ox(ocount(w, p, k, s), 0n, b, oy, idx, h, w, c, k, p, s, rr))
+
+def c2_b(+fuel: Nat, +b: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: C2A) -> C2A:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      c2_b(q, Nat.add(b, 1n),
+        (idx + U32.from_nat(Nat.mul(ocount(h, p, k, s),
+          Nat.mul(ocount(w, p, k, s), Nat.mul(c, Nat.mul(k, k))))) : U32),
+        h, w, c, k, p, s,
+        c2_oy(ocount(h, p, k, s), 0n, b, idx, h, w, c, k, p, s, rr))
+
+def c2_out(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, m: C2A) -> TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>:
+  match m:
+    case C2A{d, a}:
+      TA.Mat{a}
+
+def col2im_a(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, d: Array<F32>) -> TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>:
+  c2_out(n, h, w, c, k, p, s,
+    c2_b(n, 0n, (0 : U32), h, w, c, k, p, s,
+      C2A{d, zeros_a(Nat.mul(Nat.mul(n, Nat.mul(h, w)), c))}))
+
 # col2im: the gradient of the gather. Every patch cell that read an image cell adds into it, in raster order of the
 # patches and then of the cell inside the patch, which is the order a per-pixel sum on the device reproduces.
 def c2_go(+left: Nat, +j: Nat, +n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, +oh: Nat, +ow: Nat, +ckk: Nat, +per: Nat, +total: Nat, dp: Array<F32> & F32, acc: Array<F32>) -> Array<F32>:
@@ -3682,20 +3780,110 @@ def c2_go(+left: Nat, +j: Nat, +n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: 
 def col2im(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, dp: TA.Mat<Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k))>) -> TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>:
   match dp:
     case TA.Mat{d}:
-      +oh = ocount(h, p, k, s)
-      +ow = ocount(w, p, k, s)
-      +ckk = Nat.mul(c, Nat.mul(k, k))
-      +per = Nat.mul(oh, ow)
-      +total = Nat.mul(Nat.mul(n, per), ckk)
-      +size = Nat.mul(Nat.mul(n, Nat.mul(h, w)), c)
-      TA.Mat{c2_go(total, 0n, n, h, w, c, k, p, s, oh, ow, ckk, per, total,
-        Array.get(F32, d, U32.from_nat(0n)),
-        Array.new(F32, TA.cap_depth(size), 0.0))}
+      col2im_a(n, h, w, c, k, p, s, d)
+
+# ---- the same gather, into the patch array directly, with counters instead of divisions ----
+#
+# im2col_n above is the reference (law im2col_rows proves its length). This walks the same cells in the
+# same order -- b, oy, ox, ch, ky, kx, which is the order j's decomposition gives -- but keeps the six
+# indices as counters, so a cell costs one bounds check and one read instead of the ten Nat.div/Nat.mod
+# j takes to decompose. The output index is j itself, one more per cell, so the cells land where the
+# list lands; reference/im2col_check.py compares both against PyTorch's unfold.
+type IMA is Type:
+  IMA{x: Array<F32>, o: Array<F32>}
+
+def ima_put(t: Array<F32> & F32, +idx: U32, o: Array<F32>) -> IMA:
+  match t:
+    case Tuple{x, +v}:
+      IMA{x, Array.set(F32, o, idx, v)}
+
+def ima_cell(+ok: Bool, +src: U32, +idx: U32, r: IMA) -> IMA:
+  match ok r:
+    case True{} IMA{x, o}:
+      ima_put(Array.get(F32, x, src), idx, o)
+    case False{} IMA{x, o}:
+      IMA{x, Array.set(F32, o, idx, 0.0)}
+
+# kx runs 0..k-1 over the image columns; yy = oy*s + ky and xx = ox*s + kx are the padded coordinates
+def ima_kx(+fuel: Nat, +kx: Nat, +b: Nat, +oy: Nat, +ox: Nat, +ch: Nat, +ky: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      +yy = Nat.add(Nat.mul(oy, s), ky)
+      +xx = Nat.add(Nat.mul(ox, s), kx)
+      ima_kx(q, Nat.add(kx, 1n), b, oy, ox, ch, ky, (idx + 1 : U32), h, w, c, k, p, s,
+        ima_cell(Bool.and(Bool.and(Nat.is_le(p, yy), Nat.is_lt(Nat.sub(yy, p), h)),
+            Bool.and(Nat.is_le(p, xx), Nat.is_lt(Nat.sub(xx, p), w))),
+          U32.from_nat(Nat.add(Nat.mul(Nat.add(Nat.mul(Nat.add(Nat.mul(b, h), Nat.sub(yy, p)), w), Nat.sub(xx, p)), c), ch)),
+          idx, rr))
+
+def ima_ky(+fuel: Nat, +ky: Nat, +b: Nat, +oy: Nat, +ox: Nat, +ch: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      ima_ky(q, Nat.add(ky, 1n), b, oy, ox, ch, (idx + U32.from_nat(k) : U32), h, w, c, k, p, s,
+        ima_kx(k, 0n, b, oy, ox, ch, ky, idx, h, w, c, k, p, s, rr))
+
+def ima_ch(+fuel: Nat, +ch: Nat, +b: Nat, +oy: Nat, +ox: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      ima_ch(q, Nat.add(ch, 1n), b, oy, ox, (idx + U32.from_nat(Nat.mul(k, k)) : U32), h, w, c, k, p, s,
+        ima_ky(k, 0n, b, oy, ox, ch, idx, h, w, c, k, p, s, rr))
+
+def ima_ox(+fuel: Nat, +ox: Nat, +b: Nat, +oy: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      ima_ox(q, Nat.add(ox, 1n), b, oy, (idx + U32.from_nat(Nat.mul(c, Nat.mul(k, k))) : U32), h, w, c, k, p, s,
+        ima_ch(c, 0n, b, oy, ox, idx, h, w, c, k, p, s, rr))
+
+def ima_oy(+fuel: Nat, +oy: Nat, +b: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      ima_oy(q, Nat.add(oy, 1n), b,
+        (idx + U32.from_nat(Nat.mul(ocount(w, p, k, s), Nat.mul(c, Nat.mul(k, k)))) : U32),
+        h, w, c, k, p, s,
+        ima_ox(ocount(w, p, k, s), 0n, b, oy, idx, h, w, c, k, p, s, rr))
+
+def ima_b(+fuel: Nat, +b: Nat, +idx: U32,
+  +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, r: IMA) -> IMA:
+  match fuel r:
+    case 0n rr:
+      rr
+    case 1n+q rr:
+      ima_b(q, Nat.add(b, 1n),
+        (idx + U32.from_nat(Nat.mul(ocount(h, p, k, s),
+          Nat.mul(ocount(w, p, k, s), Nat.mul(c, Nat.mul(k, k))))) : U32),
+        h, w, c, k, p, s,
+        ima_oy(ocount(h, p, k, s), 0n, b, idx, h, w, c, k, p, s, rr))
+
+def ima_out(+r: Nat, +cc: Nat, m: IMA) -> TA.Mat<r, cc>:
+  match m:
+    case IMA{x, o}:
+      TA.Mat{o}
+
+# the patch matrix, n·oh·ow rows of c·k·k numbers, gathered into one array
+def im2col_a(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, d: Array<F32>) -> TA.Mat<Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k))>:
+  ima_out(Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k)),
+    ima_b(n, 0n, (0 : U32), h, w, c, k, p, s,
+      IMA{d, zeros_a(Nat.mul(Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k))))}))
 
 def im2col(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, x: TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>) -> TA.Mat<Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k))>:
   match x:
     case TA.Mat{d}:
-      TA.Mat.from_list(Nat.mul(n, Nat.mul(ocount(h, p, k, s), ocount(w, p, k, s))), Nat.mul(c, Nat.mul(k, k)), im2col_n(n, h, w, c, k, p, s, d))
+      im2col_a(n, h, w, c, k, p, s, d)
 
 # Conv2d is im2col then Linear's three products, so its parameter type is Lin<c·k·k, co> and it inherits lin_step,
 # lin_zeros and the PL/PA plumbing: a Train sees a parameter tree it already knows. The stride is given as s - 1
