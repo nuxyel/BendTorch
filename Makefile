@@ -278,11 +278,11 @@ affected:         ## what a change needs and why: the targets and mutants CI run
 affected-check:   ## the selection's own tests: each mutant's gate is seen to read its file, each gate is a target's test, a negative control
 	python3 scripts/affected.py self-check
 
-bench-matmul: build-bench_matmul  ## the matmul size/split-depth matrix against PyTorch
-	$(PY) reference/bench_matmul.py .scratch/bench_matmul
-
 bench-layers: build-bench_layers  ## the norm and attention forward matrix against PyTorch
 	$(PY) reference/bench_layers.py .scratch/bench_layers
+
+bench-matmul: build-bench_matmul  ## the matmul size/split-depth matrix against PyTorch
+	$(PY) reference/bench_matmul.py .scratch/bench_matmul
 
 bench:            ## MNIST epoch and tiny-Llama step times, Bend against PyTorch, on 1 and 16 threads (scripts/bench.sh)
 	scripts/bench.sh
