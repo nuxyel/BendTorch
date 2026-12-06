@@ -2858,6 +2858,9 @@ runs it after the merge, and `docs/limitations.md` says so.
   tolerance), `check-init`, `check-init-lanes`, `check-gpu-layers` (main.bend's bits on 1 and 16 threads) and
   `make build`. Not run: the full `make check`, `make mutate` and `make gpu`; tryingET's full mutation run had not
   reported when I merged.
-- Left for devel: the planted-bugs badge (still 230/230) and the mutants chart need a full `make mutate` with the new
-  mutants; the window law (input i writing to i·s - p + tap·d, the backward reading the same cells) is a follow-up,
+- Left for devel: the window law (input i writing to i·s - p + tap·d, the backward reading the same cells) is a follow-up,
   like #29 for Conv2d; and a case in `demo/gpu_layers_test.bend`.
+- The full `make mutate` on devel after the merge (7a5441b; Bend 2.0.40, the SmolLM2-135M checkpoint present, so
+  nothing skipped): 233 mutants, 233 as expected, 230 caught and the same three surviving by design (GPU
+  cross-entropy's block size, packed AdamW's spare half-word, the 1-cell whole-tensor sum). It also covers #50 and
+  #51, merged the same day. The README's badge, count and chart (`docs/media/mutants.mjs`) are redrawn at 233.
