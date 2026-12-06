@@ -5,7 +5,18 @@ the packages are or in how they are used, MINOR for a new capability, PATCH for 
 four BendHub packages (`bendtorch`, `bendtorch-fast`, `bendtorch-gpu`, `bendtorch-load`) carry the release's number
 with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurement by measurement, is `NOTES.md`.
 
-## Unreleased
+## 3.0.0 (2026-12-06)
+
+A major release, because two changes break how the package is used: `Layer` gains a ninth field, `init` (#50), and
+`Conv2d` and `Conv2dNB` take two erased proofs that their image sides stay positive (#46). The rest is new layers and
+compositions, most of them for a text-to-speech model (#43): `Conv1d`, `ConvTranspose1d`, `MaxPool2d`, `Rewire`,
+InstanceNorm and AdaIN. Fourteen new laws, 58 in all. Every output of 2.1.0 is the same (`bench/bits.txt`).
+
+- **Checks on Bend 2.0.40**: laws, check, bits, corpus, gpu, smol, smol-gpu, bits-smol, reader, check-js, mutate-smol
+  and mutate (233 mutants: 230 caught, 3 surviving by design), the four packages built and tested at 3.0.0.0.
+- **Moving from 2.1.0**: the import lines, `2.1.0.0` to `3.0.0.0` in all four packages; a program that builds
+  `Layer{...}` itself adds the `init` field, and a `Conv2d` or `Conv2dNB` call adds `{==}, {==}` (both below).
+  Checkpoints read as before.
 
 ### New
 
