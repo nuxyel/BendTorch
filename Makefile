@@ -2,7 +2,7 @@
 export BEND_NO_TELEMETRY := 1
 export PATH := $(HOME)/.bend/bin:$(HOME)/.elan/bin:$(PATH)
 PY := reference/.venv/bin/python
-DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test convtranspose1d_probe conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul
+DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test convtranspose1d_probe conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul gradcheck
 # torch/load.bend's defs that reach the foreign binary reader (bend-ml-binary-read@0.2.0.1): the list may change only on purpose
 LOAD_DEFS := read_go read_sized read read_f32_at read_bf16_at size weights train_read train St.read St.then St.fill tensors_from tensors piece safetensors
 # torch/gpu.bend's defs that rely on bend-ml-tensor-gpu's @unsafe Array.fork (its leaves do not: they are plain Bend)
@@ -104,6 +104,9 @@ check-conv2dnb: build-conv2dnb_probe
 
 check-maxpool2d: build-maxpool_probe
 	$(PY) reference/maxpool_check.py .scratch/maxpool_probe
+
+check-grads: build-gradcheck  ## every layer's backward against central differences of its forward
+	$(PY) reference/gradcheck.py .scratch/gradcheck
 
 check-im2col: build-im2col_probe
 	$(PY) reference/im2col_check.py .scratch/im2col_probe
