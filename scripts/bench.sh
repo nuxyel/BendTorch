@@ -14,6 +14,14 @@ cd "$(dirname "$0")/.."
 ROUNDS=${ROUNDS:-5}
 PY=reference/.venv/bin/python
 [ -x .scratch/mnist ] && [ -x .scratch/tiny_llama ] && [ -x .scratch/smol_block ] || { echo "run make build first"; exit 2; }
+# `par`, the split depth of every product in the block, is a compile-time constant here: the
+# layers are comptime values, so it cannot be read from the runner's thread count. At one worker
+# the split only costs (par 4 is 11-32% slower than par 0 at 1 thread on these shapes), so the
+# 1-thread lane runs a build with par 0 rather than the depth tuned for 16 threads.
+if [ ! -x .scratch/smol_block_par0 ]; then
+  sed 's/^  8n$/  0n/' demo/smol_block.bend > .scratch/smol_block_par0.bend
+  bend .scratch/smol_block_par0.bend -o .scratch/smol_block_par0
+fi
 out=.scratch/bench-$(date +%Y%m%d-%H%M%S).tsv
 echo -e "round\tsystem\twork\tthreads\tseconds" > "$out"
 pin() { if [ "$1" = 1 ]; then echo "taskset -c 3"; fi; }
@@ -29,7 +37,8 @@ for r in $(seq 1 "$ROUNDS"); do
     t0=$(date +%s.%N); THREADS=$th $(pin $th) $PY reference/tiny_ref.py train 0 > /dev/null; t1=$(date +%s.%N)
     THREADS=$th $(pin $th) $PY reference/tiny_ref.py train 200 > /dev/null; t2=$(date +%s.%N)
     echo -e "$r\ttorch\ttiny\t$th\t$(awk "BEGIN{printf \"%.5f\", (($t2 - $t1) - ($t1 - $t0)) / 200}")" | tee -a "$out"
-    ms=$($(pin $th) .scratch/smol_block +RTS --threads $th -RTS train 3 | sed -n 's/train_ms //p')
+    blk=$([ "$th" = 1 ] && echo .scratch/smol_block_par0 || echo .scratch/smol_block)
+    ms=$($(pin $th) $blk +RTS --threads $th -RTS train 3 | sed -n 's/train_ms //p')
     echo -e "$r\tbend\tblock\t$th\t$(awk "BEGIN{printf \"%.5f\", $ms / 3000}")" | tee -a "$out"
     ms=$(THREADS=$th $(pin $th) $PY reference/block_ref.py 135m train 3 | sed -n 's/train_ms //p')
     echo -e "$r\ttorch\tblock\t$th\t$(awk "BEGIN{printf \"%.5f\", $ms / 3000}")" | tee -a "$out"
