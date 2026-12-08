@@ -663,6 +663,114 @@ def mp_check(u: Unit) -> IO(Unit):
     show_dx("mp", errs(lst(mp_xr(), mp_c(), mp_gx2(mp_bwd())), mp_nx(Nat.mul(mp_xr(), mp_c()), 0n), 0.0, 0.0))
     show_dp("mp", errs(Nil{}, Nil{}, 0.0, 0.0))
 
+
+# ---------------------------------------------------------------- Attention: X is a triple of Mats
+# 2 rows, 1 sequence of 2 positions, 1 KV head, 1 query group, head dim 2 (w = kvw = 2, scale 0.5)
+#
+# The triple's type is written as `AXA()` (a def returning the Type): the nested
+# `T.Two<A, T.Two<B, C>>` written out in a signature's parameter position does not parse.
+
+def at_n() -> Nat: 2n
+def at_w() -> Nat: 2n
+def at_kvw() -> Nat: 2n
+def at_b() -> Nat: 1n
+def at_t() -> Nat: 2n
+def at_hd() -> Nat: 2n
+def at_sc() -> F32: 0.5
+
+def AQ() -> Type: TA.Mat<at_n(), at_w()>
+def AK() -> Type: TA.Mat<at_n(), at_kvw()>
+def AXV() -> Type: T.Two<AK(), AK()>
+def AXA() -> Type: T.Two<AQ(), AXV()>
+
+def at_l() -> T.Layer<Unit, AXA(), AQ(), T.AttnS>:
+  T.Attention(at_n(), at_w(), at_kvw(), at_b(), at_t(), 1n, 1n, at_hd(), at_sc(), {==}, {==}, {==})
+
+def at_nc() -> Nat:
+  Nat.add(Nat.mul(at_n(), at_w()), Nat.mul(2n, Nat.mul(at_n(), at_kvw())))
+
+def qn() -> Nat: Nat.mul(at_n(), at_w())
+def kn() -> Nat: Nat.mul(at_n(), at_kvw())
+
+# the triple as three lists, each from its own index range of the one formula
+def at_dl() -> List<&2, F32>: vals(qn(), 5n)
+def qs() -> List<&2, F32>: vals(qn(), 0n)
+def ks() -> List<&2, F32>: vals(kn(), Nat.add(qn(), 0n))
+def vs() -> List<&2, F32>: vals(kn(), Nat.add(qn(), kn()))
+
+def pert_if(+ok: Bool, +i: Nat, +v: F32, xs: List<&2, F32>) -> List<&2, F32>:
+  match ok:
+    case True{}: pert(i, v, xs)
+    case False{}: xs
+
+# the triple with flat cell j (q, then k, then v) set to v
+def at_of(+j: Nat, +v: F32) -> AXA():
+  T.Two{TA.Mat.from_list(at_n(), at_w(), pert_if(Nat.is_lt(j, qn()), j, v, qs())),
+    T.Two{TA.Mat.from_list(at_n(), at_kvw(), pert_if(Bool.and(Nat.is_le(qn(), j), Nat.is_lt(j, Nat.add(qn(), kn()))), Nat.sub(j, qn()), v, ks())),
+      TA.Mat.from_list(at_n(), at_kvw(), pert_if(Nat.is_le(Nat.add(qn(), kn()), j), Nat.sub(j, Nat.add(qn(), kn())), v, vs()))}}
+
+def at_st(r: T.Fwd<Unit, AQ(), T.AttnS>) -> T.AttnS:
+  match r:
+    case T.Fwd{pp, y, ss}:
+      ss
+
+def at_y(r: T.Fwd<Unit, AQ(), T.AttnS>) -> AQ():
+  match r:
+    case T.Fwd{pp, y, ss}:
+      y
+
+def at_f(x: AXA()) -> AQ():
+  at_y(T.Layer.fwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{}, x))
+
+def at_L(+j: Nat, +v: F32) -> F32:
+  dota(at_dl(), lst(at_n(), at_w(), at_f(at_of(j, v))), 0.0)
+
+def pick_kv(+isk: Bool, +ik: Nat, +iv: Nat) -> F32:
+  match isk:
+    case True{}: cell_of(ik, ks())
+    case False{}: cell_of(iv, vs())
+
+def pick_cell(+isq: Bool, +ik: Nat, +iv: Nat, +j: Nat) -> F32:
+  match isq:
+    case True{}: cell_of(j, qs())
+    case False{}:
+      pick_kv(Nat.is_lt(ik, kn()), ik, iv)
+
+def at_cell(+j: Nat) -> F32:
+  pick_cell(Nat.is_lt(j, qn()), Nat.sub(j, qn()), Nat.sub(j, Nat.add(qn(), kn())), j)
+
+def at_nxj(+j: Nat) -> F32:
+  +v = at_cell(j)
+  ((at_L(j, (v + eps() : F32)) - at_L(j, (v - eps() : F32)) : F32) / (2.0 * eps() : F32) : F32)
+
+def at_bwd() -> T.Bwd<Unit, AXA()>:
+  T.Layer.bwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{},
+    at_st(T.Layer.fwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{}, at_of(0n, 0.0))),
+    TA.Mat.from_list(at_n(), at_w(), at_dl()), Unit{})
+
+def flat3(x: AXA()) -> List<&2, F32>:
+  match x:
+    case T.Two{TA.Mat{a}, T.Two{TA.Mat{b}, TA.Mat{c}}}:
+      List.append(&2, F32, lst(at_n(), at_w(), TA.Mat{a}),
+        List.append(&2, F32, lst(at_n(), at_kvw(), TA.Mat{b}), lst(at_n(), at_kvw(), TA.Mat{c})))
+
+def at_gx3(r: T.Bwd<Unit, AXA()>) -> List<&2, F32>:
+  match r:
+    case T.Bwd{p, dx, g}:
+      flat3(dx)
+
+def at_nx(+k: Nat, +j: Nat) -> List<&2, F32>:
+  match k:
+    case 0n:
+      Nil{}
+    case 1n+q:
+      Con{at_nxj(j), at_nx(q, Nat.add(j, 1n))}
+
+def at_check(u: Unit) -> IO(Unit):
+  do IO<Unit>:
+    show_dx("at", errs(at_gx3(at_bwd()), at_nx(at_nc(), 0n), 0.0, 0.0))
+    show_dp("at", errs(Nil{}, Nil{}, 0.0, 0.0))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     lin_check(Unit{})
@@ -670,3 +778,4 @@ def main() -> IO(Unit):
     gn_check(Unit{})
     cv_check(Unit{})
     mp_check(Unit{})
+    at_check(Unit{})
