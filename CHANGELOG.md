@@ -5,7 +5,7 @@ the packages are or in how they are used, MINOR for a new capability, PATCH for 
 four BendHub packages (`bendtorch`, `bendtorch-fast`, `bendtorch-gpu`, `bendtorch-load`) carry the release's number
 with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurement by measurement, is `NOTES.md`.
 
-## 3.0.0 (2026-12-06)
+## 3.0.0 (2026-12-19)
 
 A major release, because two changes break how the package is used: `Layer` gains a ninth field, `init` (#50), and
 `Conv2d` and `Conv2dNB` take two erased proofs that their image sides stay positive (#46). The rest is new layers and
