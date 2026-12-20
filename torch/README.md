@@ -7,10 +7,20 @@ functions over its parameters `P`, its input `X`, its output `Y` and what its fo
 type Layer<-P: Type, -X: Type, -Y: Type, -S: Type> is Type:
   Layer{fwd: P -> X -> Fwd<P, Y, S>, bwd: P -> S -> Y -> P -> Bwd<P, X>, step: Opt -> P -> P -> OptState<P> -> Step<P>,
         zeros: Unit -> P, dump: P -> PL<P>, load: P -> Array<F32> -> U32 -> PA<P>, store: P -> Array<F32> -> U32 -> PA<P>,
-        count: Unit -> U32}
+        count: Unit -> U32, init: Unit -> P}
 ```
 
-`zeros` makes a gradient or a moment buffer. `Train.new(..., cfg, parameters)` keeps the configuration in the training
+`zeros` makes a gradient or a moment buffer; `init` makes the parameters of a fresh model, and the two are separate so
+that an initializer never reaches an accumulator: a norm's gain starts at 1, and zero stays the default elsewhere.
+`Train.new` is unchanged and takes the parameters it is given; `Train.init(~P, ~X, ~Y, ~S, ~m, cfg)` starts them from
+`init` and still takes the gradient and the moments from `zeros`. `WithInit(P, X, Y, S, layer, init)` replaces one
+layer's initializer, and a composite layer's `init` is its children's (`Seq`, `Seq.at`, `Fork`, `Both`, `Tie`,
+`Residual`), so one call seeds a whole model. `RMSNorm`, `LayerNorm` and `GroupNorm` start their gain at 1 and their
+bias at 0, in `main.bend`, `fast.bend` and `gpu.bend` alike; the parametric layers start at 0 as before, because a
+fan-in policy is a decision about a model, not about a layer. `demo/init_test.bend` (`make check-init`) checks the split:
+a gain of 1 from `init` beside 0 from `zeros`, the composition, `WithInit`, and `Train.init`'s zero gradient and moments.
+
+`Train.new(..., cfg, parameters)` keeps the configuration in the training
 state and allocates no moment buffers for SGD, one for momentum and two for Adam/AdamW (`OptState<P>`: `NoMom`,
 `OneMom`, `TwoMom`; `Packed` for AdamW with BF16 moments). Every `Train.step` runs under that configuration, so it is
 given once. `Train.with_cfg(P, cfg, state)` replaces it from the next step on, for a schedule or a change mid-run; the
@@ -69,8 +79,8 @@ cost at run time.
   `bend-ml-nat-lemmas@0.1.2.0`.
 - `bend PROOF.bend --verdict` (from the repository's root) → `ALL PROOFS CHECK`, with no `@unsafe`, no `?TODO` and no
   axioms.
-- On BendHub as `bendtorch@2.1.0.0`: `import bendtorch@2.1.0.0/main.bend as T`, and
-  `import bendtorch@2.1.0.0/tensor.bend as TT` for the general tensors (below); `fast.bend`, `gpu.bend` and `load.bend`
+- On BendHub as `bendtorch@3.0.0.0`: `import bendtorch@3.0.0.0/main.bend as T`, and
+  `import bendtorch@3.0.0.0/tensor.bend as TT` for the general tensors (below); `fast.bend`, `gpu.bend` and `load.bend`
   are the packages `bendtorch-fast`, `bendtorch-gpu` and `bendtorch-load`. The programs in `demo/` import the local copy
   (`import ../torch/main.bend as T`).
 
@@ -78,8 +88,8 @@ cost at run time.
 
 | | |
 |---|---|
-| Layers with parameters | `Linear` (with bias, PyTorch's `out x in` layout), `LinearFirst` (the same, for a model's first layer: it skips the input gradient nobody reads), `LinearNB` (no bias), `Embedding`, `RMSNorm`, `LayerNorm`, `GroupNorm` (images channels last, `(n·hw) x (ng·cg)`: each image's group of `cg` channels normalized over its `hw·cg` numbers, a gain and a bias per channel; LayerNorm's parameters; in `main.bend`, `gpu.bend` (since 2026-10-30) and `fast.bend` (since 2026-11-01)), `Conv2d` (a 2-D convolution as `im2col` then `Linear`: patch matrix `n·oh·ow` rows of `c·k·k` numbers, parameters `Lin<c·k·k, co>`, so `lin_step`, `lin_zeros` and the checkpoint code serve it unchanged; the size is written as the kernel plus a surplus, `h + 2p = k + hs`, so a window bigger than its image cannot be written, and the stride as `s - 1`), `Conv2dNB` (`Conv2d` without the bias: `LinearNB`'s pieces between `im2col` and `col2im`, parameters the `co x c·k·k` weight alone) |
-| Layers without | `ReLU`, `Sigmoid`, `Tanh`, `SiLU`, `GELU` (tanh form), `GELUErf` (the exact form, PyTorch's default `approximate="none"`), `Softmax`, `LogSoftmax`, `RoPE` (rotate-half), `RoPE2d` (a y half and an x half, for images), `Attention` (causal, grouped-query heads; the sequences of a batch in parallel), `FullAttention` (the same layer with every position seeing every key), `Dropout` (a reproducible counter-based mask), `Add2`, `Mul2`, `Tile` (a per-image row broadcast over its tokens), `Id` |
+| Layers with parameters | `Linear` (with bias, PyTorch's `out x in` layout), `LinearFirst` (the same, for a model's first layer: it skips the input gradient nobody reads), `LinearNB` (no bias), `Embedding`, `RMSNorm`, `LayerNorm`, `GroupNorm` (images channels last, `(n·hw) x (ng·cg)`: each image's group of `cg` channels normalized over its `hw·cg` numbers, a gain and a bias per channel; LayerNorm's parameters; in `main.bend`, `gpu.bend` (since 2026-10-30) and `fast.bend` (since 2026-11-01)), `Conv1d` (a general 1-D convolution with groups, stride, padding and dilation: `Conv1d(n, g - 1, cg, cog, k - 1, ts, p, s - 1, d - 1, par, {==})` where `eff_k = 1 + d·(k - 1)`, `t + 2p = eff_k + ts`, and the erased proof requires `2p < eff_k + ts` so `t >= 1`, `c1len`'s `Nat.sub` never truncates ([`tests/bad_conv1d.bend`](../tests/bad_conv1d.bend)), a dilated kernel larger than the padded input cannot be written, and `g, k, s, d >= 1` by construction; sequences channels last `(n·t) x (g·cg)` to `(n·ot) x (g·cog)`, parameters `Lin<cg·k, g·cog>` — PyTorch's `[C_out, C_in/groups, K]` weight and `[C_out]` bias — so `lin_step`, `lin_zeros`, AdamW, BF16 moments and checkpoints serve every group count including depthwise `cg = 1, cog = 1` unchanged; in `main.bend` and `gpu.bend`), `Conv2d` (a 2-D convolution as `im2col` then `Linear`: patch matrix `n·oh·ow` rows of `c·k·k` numbers, parameters `Lin<c·k·k, co>`, so `lin_step`, `lin_zeros` and the checkpoint code serve it unchanged; the size is written as the kernel plus a surplus, `h + 2p = k + hs`, and the caller supplies erased proofs `2p < k + hs` and `2p < k + ws`, so neither image side can truncate to 0 cells; the stride is `s - 1`), `Conv2dNB` (`Conv2d` without the bias: `LinearNB`'s pieces between `im2col` and `col2im`, parameters the `co x c·k·k` weight alone) |
+| Layers without | `ReLU`, `Sigmoid`, `Tanh`, `SiLU`, `GELU` (tanh form), `GELUErf` (the exact form, PyTorch's default `approximate="none"`), `Softmax`, `LogSoftmax`, `RoPE` (rotate-half), `RoPE2d` (a y half and an x half, for images), `Attention` (causal, grouped-query heads; the sequences of a batch in parallel), `FullAttention` (the same layer with every position seeing every key), `Dropout` (a reproducible counter-based mask), `Add2`, `Mul2`, `Tile` (a per-image row broadcast over its tokens; with the rows read as time steps, nearest upsampling by a whole factor), `MaxPool2d` (each `k x k` window's maximum at stride `s`, called as `MaxPool2d(n, c, h - k, w - k, k, s - 1)`, `Conv2d`'s way, so a window bigger than its image and a stride of 0 cannot be written, no padding, images channels last, `(n·h·w) x c` to `(n·oh·ow) x c` with `oh = (h - k)/s + 1`: the first cell of a tie takes the gradient, windows that overlap add theirs, and the state is the input, so the backward finds each window's cell again; in `main.bend` and `gpu.bend`), `Id`, `Rewire` (a caller-supplied forward `f` and gradient map `b`; for an inverse backward the caller must supply `f`'s inverse, which nothing checks) |
 | Combinators | `Seq` (one after the other), `Fork` (one input to two layers, the input gradients summed), `Both` (a pair of inputs to two layers), `Residual` (`x + f(x)`), `Tie` (first, middle, last, where the first and the last share one parameter: tied embeddings) |
 | Losses | `CrossEntropy` (mean, from logits; each row's softmax sum is a balanced tree, for vocabularies of 49,152), `NLL` (mean, from log-probabilities), `MSE` (mean) |
 | Optimizers | `SGD`, SGD with momentum, `Adam` (with or without weight decay), `AdamW`; one pass per parameter matrix, in PyTorch's order of operations, the gradient zeroed on the way. `CAdam{lr, b1, b2, eps, wd, c1, c2}` and `CAdamW{...}` take `c1 = 1 - b1` and `c2 = 1 - b2` as their own constants (`0.1, 0.001` for the usual betas), as PyTorch computes them in float64, and the training state carries `1 - b^t`. `OptCfg.ok(cfg)` checks each pair: `0 < c <= 1` and `c` within 2^-23 of `1 - b` taken in F32 (always true for a `c` written as `1 - b`, false for a typo); `OptCfg.check(cfg)` stops an IO program with a message when it fails, and `Train.new` starts a failing configuration's state at NaN, so every loss after the first is NaN. `CAdamWBF16{lr, b1, b2, eps, wd, c1, c2, v16}` is AdamW with its first moment stored as packed BF16 (two values a `U32`, rounded to nearest even after each update, read back rounded by the weight update) and, when `v16`, its second moment too; the weights, the gradient and the arithmetic stay F32. Its state is `Packed{tree}`: the buffers of each matrix at a leaf, allocated on the matrix's first step, half the words of F32 moments; checkpoints write the tree with its sizes. A BF16 `v` loses most small updates of long runs (`b2 = 0.999` moves it by 0.1%, under half a BF16 step), so it drifts above the exact average: over 2,000 steps of the tiny Llama, 90.6% of v's updates were lost to rounding and the stored v sat 1.54x above the exact one at the median, while the losses stayed within M11's bound (0.0452 with m packed, 0.0234 with m and v, against 0.05). So it is an opt-in, not a default: m alone is safe, and m with v is for when memory decides, as for one step or a short fine-tune of SmolLM2-1.7B (AdamW's state 26.0 GiB in F32, 19.5 GiB with both packed) |
@@ -90,9 +100,22 @@ adaLN (a DiT block conditioned per image, #19) needs no layer of its own: with `
 per image, `Tile` broadcasts each over its tokens, `LayerNorm` then `Mul2` and `Add2` give the modulated input, and
 `Fork(Id, f)`, `Mul2` and `Add2` give the gated residual `h + g·f(h)`. With `m = 1` and `sh = 0` the modulation is
 `LayerNorm`, to the bit. `demo/adaln_probe.bend` builds the whole block this way, the three per-image rows from three
-`Linear` layers of `silu(cond)`, and `reference/adaln_check.py` checks it against PyTorch. Two pieces are not in the
-package: a layer that only regroups a pair's parts (`Rewire` in the probe, a few lines), and a column split, so the three
-rows come from three `Linear` layers rather than one `Linear` of width `3c` cut in three (the same weights, split by rows).
+`Linear` layers of `silu(cond)`, and `reference/adaln_check.py` checks it against PyTorch. `Rewire` and `two_swap`
+regroup the pairs; a column split is still missing, so the three rows come from three `Linear` layers rather than one
+`Linear` of width `3c` cut in three (the same weights, split by rows).
+
+InstanceNorm (#43) needs no layer of its own either: `GroupNorm(n, len, c, 1n, eps)`, one channel per group, normalizes
+each channel of each sequence over its `len` positions, which is `nn.InstanceNorm1d(c, affine=True)` on rows of positions
+with the channels last. With the gain at 1 and the bias at 0 its numbers are the default's, `affine=False`; the two stay
+parameters, so a training step moves them. `demo/instancenorm_probe.bend` and `reference/instancenorm_check.py` check
+both against `F.instance_norm` and its autograd.
+
+AdaIN (#43) is then adaLN's composition with that normalization in `LayerNorm`'s place: `Tile` broadcasts a multiplier
+and a shift per sequence over its steps, and `Mul2` and `Add2` apply them to `GroupNorm(n, len, c, 1n, eps)` at gain 1
+and bias 0. `demo/adain_probe.bend` builds it with the two rows from two `Linear` layers of a style vector, which is
+StyleTTS2's `AdaIN1d` (`(1 + gamma)·norm(x) + beta`, the 1 in a bias and its one `Linear` of width `2c` as two of width
+`c`), and `reference/adain_check.py` checks it against PyTorch and against `AdaIN1d` written as it is. It uses the
+same package `Rewire`; only the column split is still missing.
 
 `erf(x)` is written in the package with F32 additions, multiplications and comparisons only (Base has no `erf`), so it
 gives the same bits in C and JavaScript: a polynomial in x² below 0.84375, a correction polynomial around one of six
@@ -109,6 +132,26 @@ T.erf(x)                                # F32 -> F32
 
 A 784-128-10 MLP on MNIST and a two-layer Llama (grouped-query attention, RoPE, SwiGLU, RMSNorm) are built from these
 pieces in [`demo/`](../demo/) and trained against PyTorch twins; see the repository's README.
+
+### Transposed convolution in one dimension
+
+`ConvTranspose1d(n, g-1, cig, cog, k-1, t-1, p, s-1, d-1, op, {==})` takes `(n·t) x (g·cig)` and returns
+`(n·ot) x (g·cog)`, with time along the rows within each batch, channels along the columns. `ConvTranspose1dNB`
+uses the same arguments without a bias parameter. Both names work in `main.bend` and `gpu.bend`.
+
+- An input at time `i` contributes to output time `i·s - p + tap·d` when that cell is in range. Overlapping
+  contributions add. The output length is `ot = (t-1)·s - 2p + d·(k-1) + 1 + op`; `op` (`output_padding`)
+  selects the right boundary. A newly included cell can receive a contribution, not just a zero.
+- The weight is a `Mat<g·cig, cog·k>`: the flat order is PyTorch's **`[C_in, C_out/groups, K]`**, tap last.
+  The biased layer pairs it with `Mat<1, g·cog>` and dumps weight then bias; `NB` owns only the weight.
+  Forward saves the input for dW; backward reads it and adds to the parameter gradients it receives.
+- Batch and channels per group must be positive. Groups, input length, kernel, stride and dilation are positive by
+  construction. The erased proof checks `ot > 0` before subtraction and `op < s` **or** `op < d`, as in PyTorch.
+  There is no empty-batch case or runtime `output_size` override.
+
+For example, `T.ConvTranspose1d(1n, 2n, 1n, 1n, 2n, 3n, 1n, 1n, 0n, 1n, {==})` is depthwise with three channels:
+`k=3, s=2, p=1, d=1, op=1` takes four time steps to eight. [`demo/convtranspose1d_probe.bend`](../demo/convtranspose1d_probe.bend)
+runs it through the same `Layer` forward, backward and step as the grouped and dense cases.
 
 ## Fast layers (`fast.bend`)
 
@@ -144,7 +187,7 @@ caught by it (`make mutate`).
 [`gpu.bend`](gpu.bend) runs a whole training step as bangs (`!` calls), which run on the GPU in a binary built with CUDA
 (`CUDA_HOME=... bend x.bend -o x`) and on the CPU threads otherwise: `LinearF`, `LinearFirstF` and `LinearNBF` with their
 three products from bend-ml-tensor-gpu, and their optimizer step; SiLU, GELUErf, Mul2, Add2, Residual, Tile, `Mat.dup`, `Mat.sum2`,
-RMSNorm, GroupNorm, RoPE, RoPE2d, Attention, FullAttention, Embedding, CrossEntropy, Conv2d (`im2col`, `col2im` and the layer, on the device) and Conv2dNB. The names are `fast.bend`'s (which has `main.bend`'s
+RMSNorm, GroupNorm, RoPE, RoPE2d, Attention, FullAttention, Embedding, CrossEntropy, Conv1d (`im2col1d`, grouped forward/backward, `col2im1d` and the layer, on the device), ConvTranspose1d and ConvTranspose1dNB (grouped products and window operations on the device), Conv2d (`im2col`, `col2im` and the layer, on the device), Conv2dNB and MaxPool2d. The names are `fast.bend`'s (which has `main.bend`'s
 RMSNorm, RoPE, Attention, Embedding and CrossEntropy under the same names), so a program switches by its import line:
 
 ```python
@@ -373,10 +416,18 @@ them to F32's precision is tested against PyTorch, not proved.
 | `rope2_partition` | A head's `2·half_y + 2·half_x` numbers are tiled by `RoPE2d`'s two runs of pairs with nothing missed and nothing twice: the y pair at `j` is `(j, j + half_y)`, the x pair is `(2·half_y + j, 2·half_y + j + half_x)`, and the x run starts exactly one `half_y` past where the y pair at `j = half_y` begins. Each pair is used once because each run walks its own `j` from `0` to its half. It is stated over the addressing defs in [`main.bend`](main.bend) (`rope2_yaddr`, `rope2_xaddr`), which the layer's own `U32` code calls through `U32.from_nat` — so the law is about the code's arithmetic, not a copy of it. |
 | `rope2_is_rope` | At `tw = 1` and `half_x = 0` the y run **is** `RoPE`: the same pair `(c, c + half)` of head `head` in row `r`, at the same address `r·w + head·(half + half) + c` (`rope_one`'s own formula). So the 2D layer is `RoPE`'s general case, not a second implementation of one rotation. Honest about its strength: the two sides are the same `Nat` expression once `tw = 1` and `half_x = 0` are substituted, so this pins the two formulas to each other (a change to either breaks it) rather than proving something deeper. |
 | `rope2_is_rope_tab` | The same for the table: at `tw = 1` the y entry `(r mod (th·1))/1 · half + j` is `RoPE`'s `(r mod th)·half + j`, so the two layers read the same angles at the same positions. The proof is `div_one` and `mul_one_r`. |
+| `mp_count` | The MaxPool output count: when the surplus `h - k` is `q·s + r` with `r < s` (written `s = 1 + r + a`), `(h - k)/s + 1 = q + 1` — `q` whole windows fit and the next start is past the surplus. The proof is `div_blocks` (the `q` whole blocks of `s`) then `div_rest` (the `r` left over do not complete another one), the same two lemmas as `gqa_head`. |
+| `mp_scatter` | The two spellings of the MaxPool backward's write cell name the same number: `mp_flat`'s `(image·h·w + plane)·c + ch` equals the image base `image·h·w·c + ch` plus `plane·c`, where `plane = (row + ky)·w + (col + kx)` — the cell the forward's window entry reads. The proof is distributivity (`mul_dist`) and regrouping; it needs no bound on `ky` or `kx`. That the write actually stays inside that output's window is a test (the all-below-`-1e38` case among them), not a claim of this law. |
+| `im2col1d_rows` | `im2col1d`'s gathered patch matrix has `g·n·ot` rows (one block of `n·ot` sequence positions per group) and `cg·k` columns, so the flat list behind the `Mat` holds `g·n·ot·cg·k` numbers, for every batch size, sequence length, group count, channels per group, kernel size, padding, stride and dilation. The proof follows `gather1d` just as `im2col_rows` follows `gather`: each fuel step conses one number (`gather1d_len`) and `gl_out`'s reverse keeps the length (`rev_len`). |
+| `convtranspose1d_length` | For any sizes accepted by the transposed convolution, adding the two cropped borders back to the output length recovers `(t-1)·s + d·(k-1) + 1 + op`. The constructor checks the borders are smaller than that span, so natural-number subtraction cannot silently round a negative length up to zero. This proves the length, not the F32 sums. |
+| `conv1d_roundtrip_window` | The 1-D round trip at **any** group, stride, dilation and padding, per cell. Slot `(lc, kt)` of group `gr` at output position `(b, ox)` reads sequence cell `(b, ox·s + kt·d - p)`, channel `gr·cg + lc`, so `im2col1d` and `col2im1d` (both addressing through `p1_src`) name the same cell for every configuration — standard, dilated, strided, grouped and depthwise (`cg = 1, cog = 1`). The hypotheses are `k = 1 + kt + a` (`kt < k`) and `ox·s + kt·d = p + tx` (inside the sequence). The proof decodes `lc·k + kt` via `div_blocks`/`div_rest` and cancels `p` via `sub_self_add`. Numbers for all five patterns are exact against PyTorch (`reference/conv1d_check.py`). |
+| `conv1d_c1len_exact`, `conv1d_c1len_pos`, `conv1d_c1out_exact` | Under `Conv1d`'s compile-time guard `2p < eff_k + ts` (`True == Nat.is_lt(2·p, eff_k + ts)`), `c1len`'s `Nat.sub` never truncates (`c1len + 2p = eff_k + ts`), the input sequence length is strictly positive (`0 < c1len`, ruling out degenerate `t = 0`), and the output length `c1out` is `ts / s + 1` (the padded surplus `ts` reaches `ocount` intact). Invalid geometries with `2p >= eff_k + ts` fail at compile time ([`tests/bad_conv1d.bend`](../tests/bad_conv1d.bend)). |
+| `conv1d_slot_decode`, `conv1d_kt_lt`, `conv1d_ok_pos_in`, `conv1d_ok_tx_in` | Bridge any runtime patch slot `i`, positive kernel `k = 1 + k1` and true mask `p1_ok(i, ox, t, k, p, s, d) == True` directly to `conv1d_roundtrip_window`'s hypotheses and the upper sequence bound: `i = p1_lc(i, k)·k + p1_kt(i, k)` (by `Nat.divmod.go` conservation), `p1_kt(i, k) < k` (via `c1_kt_lt`'s exact remainder-plus-slack decomposition), `ox·s + p1_kt(i, k)·d = p + p1_ix(...)` (from `p1_ok`'s lower-bound check, cancelling `Nat.sub`), and `p1_ix(...) < t` (from `p1_ok`'s upper-bound check). In `PROOF.bend`, `c1_window_from_ok` composes these witnesses to invoke `conv1d_roundtrip_window` directly without extra assumptions. |
+| `conv2d_cimg_h_exact`, `conv2d_cimg_h_pos` | Under `Conv2d`'s compile-time guard `2p < k + hs`, `cimg`'s `Nat.sub` does not truncate: `cimg + 2p = k + hs`, and the image side is strictly positive (`0 < cimg`). `cimg` is the same function for the width, so the height law covers the width under `2p < k + ws` too. Invalid geometries fail at compile time ([`tests/bad_conv2d.bend`](../tests/bad_conv2d.bend)). |
 | `unpair_pair` (in [`dtype.bend`](dtype.bend), checked by `bend torch/dtype.bend` and `--verdict`) | Packing 16-bit values two to a word and reading back as many values as there were gives the same list, in the same order, for any length: an odd last value is paired with a 0 that the read leaves out. The proof takes two values at a time: the pair `HW{a, b}` unpacks to `a` then `b`, and the rest of the list is the induction hypothesis. That the bit operations which put a pair into a word and take it out are exact (`half_join`, `half_lo`, `half_hi`) is tested over every 16-bit value, not proved. |
 
 `add4`, `mul_dist_l`, `dot_vadd`, `dot_scale`, `dot_comm`, `len_rcat`, `len_drow`, `sub0`, `cnt_div`, `cnt_psm3`,
-`cnt_psm2`, `cnt_pw`, `cnt_drow`, `cnt_gw`, `cnt_gdrow`, `div_block`, `div_blocks`, `div_rest`, `tile_row_of`, `tile_src`, `tile_dst`, `rope2_ht`, `rope2_is_rope_tab`, `rope2_is_rope`, `rope2_partition`, `rope2_xaddr`, `rope2_xentry`, `rope2_xx`, `rope2_yaddr`, `rope2_yentry`, `rope2_yy`, `go_count`,
+`cnt_psm2`, `cnt_pw`, `cnt_drow`, `cnt_gw`, `cnt_gdrow`, `div_block`, `div_blocks`, `div_rest`, `tile_row_of`, `tile_src`, `tile_dst`, `mp_flat`, `rope2_ht`, `rope2_is_rope_tab`, `rope2_is_rope`, `rope2_partition`, `rope2_xaddr`, `rope2_xentry`, `rope2_xx`, `rope2_yaddr`, `rope2_yentry`, `rope2_yy`, `go_count`,
 `go_blocks`, `go_blocks_fst`, `go_blocks_snd`, `split_idx`, `radix_bound`, `idx_blocks`, `inner_div`, `inner_mod`,
 `p_ch_ks`, `p_ky_mod`, `p_ky_ks`, `p_kx_ks`, `p_iy_ks`, `p_ix_ks`, `divmod_go_spec`, `divmod_spec`, `or_comm`, `and_comm`,
 `and_cong`, `or_cong`, `bc_dim_sym`, `bc_eq_sym`, `bc_rank_sym` and `mul_swap` are the lemmas the proofs use; `l1`,
@@ -393,7 +444,7 @@ For shapes read at run time, a program checks the condition once where they ente
 
 Shape facts that a layer needs are arguments of its constructor, checked when the program is: `Attention` asks for proofs
 that the rows hold `kv·g·head` numbers and that the rows are `b·t` positions, `RoPE` that a row is `h` heads of
-`2·half`. For literal sizes the proof is `{==}`; a wrong size fails it ([`tests/bad_attention.bend`](../tests/bad_attention.bend)).
+`2·half`, and `Conv1d` that `2p < eff_k + ts` so `t >= 1` and `c1len`'s `Nat.sub` cannot truncate. For literal sizes the proof is `{==}`; a wrong size fails it ([`tests/bad_attention.bend`](../tests/bad_attention.bend), [`tests/bad_conv1d.bend`](../tests/bad_conv1d.bend)).
 
 What is **not** proved:
 

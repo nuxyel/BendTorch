@@ -6,8 +6,8 @@
   <a href="https://github.com/nuxyel/BendTorch/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nuxyel/BendTorch/ci.yml?branch=main&style=flat-square&label=ci&labelColor=4d4a44&color=7e9a5e" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b83b5?style=flat-square&labelColor=4d4a44" alt="MIT license"></a>
   <a href="https://bend-lang.com"><img src="https://img.shields.io/badge/Bend-2.0.40-8b83b5?style=flat-square&labelColor=4d4a44" alt="Bend 2.0.40"></a>
-  <img src="https://img.shields.io/badge/laws%20proved-44-7e9a5e?style=flat-square&labelColor=4d4a44" alt="44 laws proved">
-  <img src="https://img.shields.io/badge/planted%20bugs-212%2F212%20as%20expected-7e9a5e?style=flat-square&labelColor=4d4a44" alt="212 planted bugs, 212 as expected">
+  <img src="https://img.shields.io/badge/laws%20proved-58-7e9a5e?style=flat-square&labelColor=4d4a44" alt="58 laws proved">
+  <img src="https://img.shields.io/badge/planted%20bugs-233%2F233%20as%20expected-7e9a5e?style=flat-square&labelColor=4d4a44" alt="233 planted bugs, 233 as expected">
 </p>
 
 **BendTorch** trains neural networks in [Bend 2](https://bend-lang.com) with general pieces: layers with typed forward
@@ -88,13 +88,13 @@ them again with Bend's kernel proved in Lean, with no `@unsafe`, no `?TODO` and 
 explains each proof. The linear laws are about an exact model where numbers are `Nat`; the F32 code computes the same
 formulas and is tested, not proved, to do so.
 
-212 deliberate faults planted in the code and the specification (`scripts/mutate.py`) each behave as expected: 209
+233 deliberate faults planted in the code and the specification (`scripts/mutate.py`) each behave as expected: 230
 are caught by a law or a test, and three survive by design, because they still compute the right result. One is right
 by accident (a one-cell array wraps every index to 0), and a bounds check catches the same fault; one only changes a
 GPU block size, and any block size that divides a row gives the same sum, bit for bit: the law `block_sum` proves it;
 the third lets packed AdamW write past n into cells that hold zeros and stay zero.
 
-<p align="center"><img src="docs/media/mutants.webp" alt="212 planted faults: 209 caught, 3 survive by design" width="80%"></p>
+<p align="center"><img src="docs/media/mutants.webp" alt="233 planted faults: 230 caught, 3 survive by design" width="80%"></p>
 
 ## 03 · It trains, and it computes what PyTorch computes
 
@@ -193,14 +193,14 @@ against PyTorch's.
 
 ## 05 · Use it
 
-Four packages on BendHub, all at version 2.1.0.0. Import the files you need in your own Bend program:
+Four packages on BendHub, all at version 3.0.0.0. Import the files you need in your own Bend program:
 
 ```python
-import bendtorch@2.1.0.0/main.bend as T          # layers, combinators, losses, optimizers, Train
-import bendtorch@2.1.0.0/tensor.bend as TT       # general tensors: any rank, broadcasting, their gradients
-import bendtorch-fast@2.1.0.0/main.bend as F     # the same layers and bits, in parallel on the CPU
-import bendtorch-gpu@2.1.0.0/main.bend as G      # the layers torch/README.md lists, on one CUDA GPU
-import bendtorch-load@2.1.0.0/main.bend as L     # weights from flat binary and safetensors files, checkpoints
+import bendtorch@3.0.0.0/main.bend as T          # layers, combinators, losses, optimizers, Train
+import bendtorch@3.0.0.0/tensor.bend as TT       # general tensors: any rank, broadcasting, their gradients
+import bendtorch-fast@3.0.0.0/main.bend as F     # the same layers and bits, in parallel on the CPU
+import bendtorch-gpu@3.0.0.0/main.bend as G      # the layers torch/README.md lists, on one CUDA GPU
+import bendtorch-load@3.0.0.0/main.bend as L     # weights from flat binary and safetensors files, checkpoints
 ```
 
 `bendtorch` holds the laws and their proofs. The other three are outside the proofs on purpose: `-fast` and `-gpu` share
@@ -216,7 +216,7 @@ Linux x86_64, clang, Python 3.14, `curl`. The Python venv with PyTorch takes abo
 make setup   # Bend 2.0.40 (SHA256-checked), Lean 4.34.0, the Python venv of reference/; no sudo
 make data    # MNIST and Tiny Shakespeare into data/, the twins' initial weights and batches (seed 0)
 make check   # the laws (--verdict), the rejected programs, every layer, the MLP, MNIST, the Llama and a SmolLM2-sized block against PyTorch (~2 min)
-make mutate  # the 212 deliberate faults
+make mutate  # the 233 deliberate faults
 make bench   # BendTorch against PyTorch on MNIST, the tiny Llama and the block (~6 min)
 make check-js  # the same tests on the JavaScript build, run with Bun; the outputs must be the native build's bits
 ```
@@ -245,12 +245,17 @@ The full list, each with its measurement or reason, is in [`docs/limitations.md`
   `@unsafe` `Array.fork`, and loading uses a temporary foreign reader; the tests check they give `main.bend`'s bits.
 - **Slower than PyTorch** wherever products dominate, and on the GPU slower than 16 CPU threads at these sizes: most of a
   GPU step is the runtime (filling new arrays on one lane, a fixed cost between kernels), not the work.
-- **Convolution is one layer**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
+- **Convolutions**: `Conv2d` is `im2col` then `Linear`, in both lanes, with the parameters typed
   `Lin<c·k·k, co>` so the optimizer step, the zero parameters and the checkpoints are the linear layers' own. It has a
   row law and a round-trip law at a 1 x 1 kernel; GroupNorm is in the CPU, parallel and GPU lanes, and full attention
-  shipped in v1.3.0 ([#17](https://github.com/nuxyel/BendTorch/issues/17) closed). A UNet still needs RoPE2d
-  ([#18](https://github.com/nuxyel/BendTorch/issues/18)) and adaLN ([#19](https://github.com/nuxyel/BendTorch/issues/19));
-  an unconditional UNet needs neither.
+  shipped in v1.3.0 ([#17](https://github.com/nuxyel/BendTorch/issues/17) closed). `RoPE2d`
+  ([#18](https://github.com/nuxyel/BendTorch/issues/18)) and adaLN, as a composition
+  ([#19](https://github.com/nuxyel/BendTorch/issues/19)), came in 2.1.0, and `MaxPool2d`
+  ([#42](https://github.com/nuxyel/BendTorch/pull/42)) is in the CPU and GPU lanes, without padding. `Conv1d`
+  ([#45](https://github.com/nuxyel/BendTorch/pull/45)) is the same idea in one dimension, with groups, stride,
+  padding and dilation, in the CPU and GPU lanes, and its round trip is a law at any of them. For the opposite map,
+  [`ConvTranspose1d` and its no-bias form](torch/README.md#transposed-convolution-in-one-dimension) sum overlapping
+  patches to the requested output length. Both lanes train them with grouped PyTorch-layout weights.
 - **Matrices only**, F32 training (BF16 storage, int8 inference), one CUDA GPU; SmolLM2-1.7B trains in 32 GB only with AdamW's moments packed in BF16, at 24.1 GB of peak memory.
 
 ## Where things are

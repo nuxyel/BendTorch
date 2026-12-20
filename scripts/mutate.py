@@ -46,6 +46,9 @@ I2C = numeric("im2col_probe", "im2col_check.py")
 TILE = numeric("tile_probe", "tile_check.py")
 ROPE2 = numeric("rope2d_probe", "rope2d_check.py")
 CNB = numeric("conv2dnb_probe", "conv2dnb_check.py")
+MP = numeric("maxpool_probe", "maxpool_check.py")
+CT1 = numeric("convtranspose1d_probe", "convtranspose1d_check.py")
+CONV1 = numeric("conv1d_probe", "conv1d_check.py")
 
 
 ST135 = Path(os.environ.get("LLAMA_BEND", "../llama.bend")) / "data/smollm2-135m/hf/model.safetensors"
@@ -93,11 +96,12 @@ GPU = gpu
 
 def gpu_layers():
     # torch/gpu.bend's other layers, optimizer step, losses and embedding must keep main.bend's bits with +RTS --gpu off -RTS:
-    # demo/gpu_layers_test.bend prints 23 zeros (Conv2d's case, GELUErf's y and dx, Tile's y and dx, then RoPE2d's y and dx)
+    # demo/gpu_layers_test.bend prints 27 zeros (the last ones Conv2d's case, GELUErf's y and dx, Tile's y and dx, RoPE2d's
+    # y and dx, Conv2dNB, MaxPool2d, Conv1d and ConvTranspose1d)
     b = subprocess.run(["bend", "demo/gpu_layers_test.bend", "-o", ".scratch/mut_gpu_layers"], capture_output=True, env=ENV)
     if b.returncode != 0:
         return False
-    return subprocess.run([".scratch/mut_gpu_layers", "+RTS", "--gpu", "off", "--threads", "16", "-RTS"], capture_output=True, text=True).stdout.split() == ["0"] * 24
+    return subprocess.run([".scratch/mut_gpu_layers", "+RTS", "--gpu", "off", "--threads", "16", "-RTS"], capture_output=True, text=True).stdout.split() == ["0"] * 27
 
 
 GPUL = gpu_layers
@@ -105,9 +109,9 @@ GPUL = gpu_layers
 
 def gpu_expcr():
     # make gpu's exactness check: with exp_cr in place of F32.exp, every GPU layer case gives main.bend's bits on the
-    # device (scripts/gpu_expcr.sh prints 23 zeros); needs CUDA, and make mutate runs under the heavy-run lock
+    # device (scripts/gpu_expcr.sh prints 27 zeros); needs CUDA, and make mutate runs under the heavy-run lock
     r = subprocess.run(["scripts/gpu_expcr.sh"], capture_output=True, text=True, env=ENV)
-    return r.returncode == 0 and r.stdout.strip().splitlines()[-1].split() == ["0"] * 24
+    return r.returncode == 0 and r.stdout.strip().splitlines()[-1].split() == ["0"] * 27
 
 
 EXPCR = gpu_expcr
@@ -531,6 +535,25 @@ MUTANTS = [
     ("gpu Conv2dNB: the weight gradient starts from zero instead of the one it is handed", "torch/gpu.bend",
      "T.ckk(c, k), co, st, gg, TG.matmul_precise",
      "T.ckk(c, k), co, st, TA.Mat.zeros(co, T.ckk(c, k)), TG.matmul_precise", GPUL, "caught"),
+    ("maxpool2d: a later cell that only equals the maximum takes it", "torch/main.bend",
+     "      +gt = Bool.or(first, F32.is_gt(v, best))\n      +nb = Bool.pick(F32, gt, v, best)",
+     "      +gt = Bool.or(first, F32.is_ge(v, best))\n      +nb = Bool.pick(F32, gt, v, best)", MP, "caught"),
+    ("maxpool2d: the scan starts from 0.0, not from the window's first cell", "torch/main.bend",
+     "      +gt = Bool.or(first, F32.is_gt(v, best))\n      +nb = Bool.pick(F32, gt, v, best)",
+     "      +gt = F32.is_gt(v, best)\n      +nb = Bool.pick(F32, gt, v, best)", MP, "caught"),
+    ("maxpool2d: a cell two windows chose keeps the last gradient instead of their sum", "torch/main.bend",
+     "    case Tuple{a, +old}:\n      Array.set(F32, a, i, (old + v : F32))",
+     "    case Tuple{a, +old}:\n      Array.set(F32, a, i, v)", MP, "caught"),
+    ("maxpool2d: mp_flat steps a row by h instead of w", "torch/main.bend",
+     "Nat.add(Nat.mul(row, w), col)), c), ch)", "Nat.add(Nat.mul(row, h), col)), c), ch)", laws, "caught"),
+    ("gpu MaxPool2d: a later cell that only equals the maximum takes it", "torch/gpu.bend",
+     "      +gt = Bool.or(first, F32.is_gt(v, best))\n      +j2 = (j + 1 : U32)",
+     "      +gt = Bool.or(first, F32.is_ge(v, best))\n      +j2 = (j + 1 : U32)", GPUL, "caught"),
+    ("gpu MaxPool2d: the forward scan starts from 0.0, not from the window's first cell", "torch/gpu.bend",
+     "0, k, w, c, base, p0, True{}, 0.0, 0, Array.get(F32, d, (base + (p0 * c : U32) : U32))), o)",
+     "0, k, w, c, base, p0, False{}, 0.0, 0, Array.get(F32, d, (base + (p0 * c : U32) : U32))), o)", GPUL, "caught"),
+    ("gpu MaxPool2d: a cell takes the gradient of every window over it, not only of those that chose it", "torch/gpu.bend",
+     "mpb_add(U32.is_eq(i, cell), acc,", "mpb_add(U32.is_le(i, i), acc,", GPUL, "caught"),
     ("gpu im2col: the device gather reads the padding cells", "torch/gpu.bend",
      "      i2c_put(e, Bool.and(ok1, Bool.and(ok2, U32.is_lt(ix, w))), (src + ch : U32), CIC{d, o})",
      "      i2c_put(e, U32.is_lt(pos, (n * per : U32)), (src + ch : U32), CIC{d, o})", GPUL, "caught"),
@@ -539,6 +562,48 @@ MUTANTS = [
     ("gpu col2im: the candidates along y start one row late", "torch/gpu.bend",
      "      gis_set(e, gi_qy(U32.to_nat(k), 0, oy0, ox0, iy, ix, b, ch, g, GIS{d, o, 0.0}))",
      "      gis_set(e, gi_qy(U32.to_nat(k), 1, oy0, ox0, iy, ix, b, ch, g, GIS{d, o, 0.0}))", GPUL, "caught"),
+    ("convtranspose1d: forward drops a border contribution", "torch/main.bend",
+     "patches => col2im1d_windows(t, n, ot, g, cog, k1, p, s, d1, patches)",
+     "patches => col2im1d_windows(t, n, ot, g, cog, k1, Nat.add(1n, p), s, d1, patches)", CT1, "caught"),
+    ("convtranspose1d: backward discards the incoming weight gradient", "torch/main.bend",
+     "U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, gw}",
+     "U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, zeros_a(Nat.mul(ci, cok))}", CT1, "caught"),
+    ("convtranspose1d: output padding ignored in the output extent (law)", "torch/main.bend",
+     "Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1)), op)",
+     "Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1))", laws, "caught"),
+    ("conv1d: the gather reads the padding cells (no window check)", "torch/main.bend",
+     "        p_rc(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)), arr,",
+     "        p_rc(Nat.is_lt(gr, g), arr,", CONV1, "caught"),
+    ("conv1d: dilation ignored in p1_ix (law)", "torch/main.bend",
+     "  Nat.sub(Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d)), p)",
+     "  Nat.sub(Nat.add(Nat.mul(ox, s), p1_kt(i, k)), p)", laws, "caught"),
+    ("conv1d: dilation ignored in p1_ix (numbers)", "torch/main.bend",
+     "  Nat.sub(Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d)), p)",
+     "  Nat.sub(Nat.add(Nat.mul(ox, s), p1_kt(i, k)), p)", CONV1, "caught"),
+    ("conv1d: every group reads group 0's channels", "torch/main.bend",
+     "Nat.add(Nat.mul(gr, cg), p1_lc(i, k))))",
+     "Nat.add(Nat.mul(0n, cg), p1_lc(i, k))))", CONV1, "caught"),
+    ("conv1d: c1len subtracts p instead of 2p (law)", "torch/main.bend",
+     "  Nat.sub(Nat.add(c1eff(k1, d1), ts), Nat.mul(2n, p))",
+     "  Nat.sub(Nat.add(c1eff(k1, d1), ts), p)", laws, "caught"),
+    ("conv1d: p1_ok drops the upper bound p1_ix < t (law)", "torch/main.bend",
+     "  Bool.and(Nat.is_le(p, Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d))), Nat.is_lt(p1_ix(i, ox, k, p, s, d), t))",
+     "  Nat.is_le(p, Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d)))", laws, "caught"),
+    ("conv1d: p1_ok drops the lower bound p <= ox*s + kt*d (law)", "torch/main.bend",
+     "  Bool.and(Nat.is_le(p, Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d))), Nat.is_lt(p1_ix(i, ox, k, p, s, d), t))",
+     "  Nat.is_lt(p1_ix(i, ox, k, p, s, d), t)", laws, "caught"),
+    ("col2im1d: a patch cell over the padding adds into the signal", "torch/main.bend",
+     "        add_if(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)),",
+     "        add_if(Nat.is_lt(gr, g),", CONV1, "caught"),
+    ("gpu im2col1d: the device gather reads the padding cells", "torch/gpu.bend",
+     "      +ok = Bool.and(U32.is_lt(gr, g), Bool.and(U32.is_le(p, raw), U32.is_lt(ix, t)))",
+     "      +ok = U32.is_lt(gr, g)", GPUL, "caught"),
+    ("gpu col2im1d: a cell's sum skips its last candidate", "torch/gpu.bend",
+     "      gis_set(e, gi1_scan(U32.to_nat(ek), 0, ox0, ix, b, gr, lc, cfg, GIS{arr, o, 0.0}))",
+     "      gis_set(e, gi1_scan(Nat.sub(U32.to_nat(ek), 1n), 0, ox0, ix, b, gr, lc, cfg, GIS{arr, o, 0.0}))", GPUL, "caught"),
+    ("gpu Conv1d: the weight gradient overwrites gw instead of accumulating", "torch/gpu.bend",
+     "      GC1DW{dy, p, gw, Array.set(F32, o, e, (old + acc : F32))}",
+     "      GC1DW{dy, p, gw, Array.set(F32, o, e, acc)}", GPUL, "caught"),
     ("guard law: a NoMom state takes a configuration of another kind", "torch/main.bend",
      "    case _ NoMom{}: Guarded{SGD{nan()}, NoMom{}}", "    case _ NoMom{}: Guarded{Opt.at(cfg, q1, q2), NoMom{}}", laws,
      "caught"),

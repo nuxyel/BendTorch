@@ -5,12 +5,13 @@
 #   SiLU, Mul2, Mat.sum2 and Mat.dup, RMSNorm, RoPE, Attention, SGD, momentum, AdamW, MSE (loss and gradient),
 #   Embedding (rows and gradient), CrossEntropy (loss and gradient), attention at small and odd sizes, GroupNorm,
 #   FullAttention at SmolLM2's sizes and at small sizes, Conv2d at a small odd shape and at a realistic one, GELUErf's y
-#   and its dx (inputs in [-6, 6), every piece of erf), Tile's y and its dx, RoPE2d's y and its dx, Conv2dNB
+#   and its dx (inputs in [-6, 6), every piece of erf), Tile's y and its dx, RoPE2d's y and its dx, Conv2dNB,
+#   MaxPool2d, Conv1d (grouped+strided+dilated and depthwise k=7), ConvTranspose1d (with its bias, and grouped without)
 # With `+RTS --gpu off -RTS` or without CUDA every case is 0 (the same bits). On the GPU, SiLU, attention, full attention,
 # cross-entropy and GELUErf's gradient take CUDA's float exp, whose last bit can differ from the host's: 1 ulp is accepted
 # for an exponential (my decision, 2026-10-18), and the differences that follow from it downstream are what this test
 # shows; every other case is 0.
-#   gpu_layers_test        every case, one line          gpu_layers_test <k>   case k alone (0..23, in the order above)
+#   gpu_layers_test        every case, one line          gpu_layers_test <k>   case k alone (0..26, in the order above)
 import Base
 import ../torch/main.bend as T
 import ../torch/gpu.bend as G
@@ -40,6 +41,15 @@ def fillw(k: Nat, +i: U32, +seed: U32, a: Array<F32>) -> Array<F32>:
 
 def matw(+r: Nat, +c: Nat, +seed: U32) -> TA.Mat<r, c>:
   TA.Mat{fillw(Nat.mul(r, c), 0, seed, Array.new(F32, TA.cap_depth(Nat.mul(r, c)), 0.0))}
+
+# values on five levels, -2.0 to 2.0, so that most windows of a pooling hold their maximum more than once
+def fillq(k: Nat, +i: U32, +seed: U32, a: Array<F32>) -> Array<F32>:
+  match k:
+    case 0n: a
+    case 1n+p: fillq(p, (i + 1 : U32), seed, Array.set(F32, a, i, (U32.to_f32(U32.mod(U32.mod(((i * 2654435761 : U32) + (seed * 40503 : U32) : U32), 1000), 5)) - 2.0 : F32)))
+
+def matq(+r: Nat, +c: Nat, +seed: U32) -> TA.Mat<r, c>:
+  TA.Mat{fillq(Nat.mul(r, c), 0, seed, Array.new(F32, TA.cap_depth(Nat.mul(r, c)), 0.0))}
 
 def bits(x: F32) -> U32:
   match x:
@@ -338,12 +348,12 @@ def c_conv(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1
 # 2 images of 5 x 3, 3 channels, 2 output channels, 3 x 3, padding 1, stride 1: a small odd shape with a padded
 # border (oh = 5, ow = 3, so 30 patch rows of 27 numbers and 30 image cells)
 def conv_small() -> U32:
-  c_conv(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, run(~T.Lin<27n, 2n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n), T.Lin{mat(2n, 27n, 171), mat(1n, 2n, 172)}, mat(30n, 3n, 173), mat(30n, 2n, 174), T.Lin{mat(2n, 27n, 175), mat(1n, 2n, 176)}), run(~T.Lin<27n, 2n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n), T.Lin{mat(2n, 27n, 171), mat(1n, 2n, 172)}, mat(30n, 3n, 173), mat(30n, 2n, 174), T.Lin{mat(2n, 27n, 175), mat(1n, 2n, 176)}))
+  c_conv(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, run(~T.Lin<27n, 2n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 171), mat(1n, 2n, 172)}, mat(30n, 3n, 173), mat(30n, 2n, 174), T.Lin{mat(2n, 27n, 175), mat(1n, 2n, 176)}), run(~T.Lin<27n, 2n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 171), mat(1n, 2n, 172)}, mat(30n, 3n, 173), mat(30n, 2n, 174), T.Lin{mat(2n, 27n, 175), mat(1n, 2n, 176)}))
 
 # 2 images of 32 x 32, 3 channels, 16 output channels, 3 x 3, padding 1, stride 1: CIFAR's shape (2048 patch rows of
 # 27 numbers, 2048 image cells)
 def conv_big() -> U32:
-  c_conv(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, run(~T.Lin<27n, 16n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~T.Conv2d(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n), T.Lin{mat(16n, 27n, 181), mat(1n, 16n, 182)}, mat(2048n, 3n, 183), mat(2048n, 16n, 184), T.Lin{mat(16n, 27n, 185), mat(1n, 16n, 186)}), run(~T.Lin<27n, 16n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~G.Conv2d(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n), T.Lin{mat(16n, 27n, 181), mat(1n, 16n, 182)}, mat(2048n, 3n, 183), mat(2048n, 16n, 184), T.Lin{mat(16n, 27n, 185), mat(1n, 16n, 186)}))
+  c_conv(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, run(~T.Lin<27n, 16n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~T.Conv2d(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n, {==}, {==}), T.Lin{mat(16n, 27n, 181), mat(1n, 16n, 182)}, mat(2048n, 3n, 183), mat(2048n, 16n, 184), T.Lin{mat(16n, 27n, 185), mat(1n, 16n, 186)}), run(~T.Lin<27n, 16n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~G.Conv2d(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n, {==}, {==}), T.Lin{mat(16n, 27n, 181), mat(1n, 16n, 182)}, mat(2048n, 3n, 183), mat(2048n, 16n, 184), T.Lin{mat(16n, 27n, 185), mat(1n, 16n, 186)}))
 
 
 # 2 images of 7 x 5 and 7 x 6, 3 channels, 2 out, 3 x 3, padding 1, stride 2 (the review's shape): h + 2p - k is 6 for
@@ -351,8 +361,8 @@ def conv_big() -> U32:
 # Both are inside the Conv2d case, so the number of cases (and the zeros the Makefile and mutate.py expect) is the same.
 def conv_stride() -> U32:
   u32_max(
-    c_conv(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, run(~T.Lin<27n, 2n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n), T.Lin{mat(2n, 27n, 191), mat(1n, 2n, 192)}, mat(70n, 3n, 193), mat(24n, 2n, 194), T.Lin{mat(2n, 27n, 195), mat(1n, 2n, 196)}), run(~T.Lin<27n, 2n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n), T.Lin{mat(2n, 27n, 191), mat(1n, 2n, 192)}, mat(70n, 3n, 193), mat(24n, 2n, 194), T.Lin{mat(2n, 27n, 195), mat(1n, 2n, 196)})),
-    c_conv(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, run(~T.Lin<27n, 2n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n), T.Lin{mat(2n, 27n, 201), mat(1n, 2n, 202)}, mat(84n, 3n, 203), mat(24n, 2n, 204), T.Lin{mat(2n, 27n, 205), mat(1n, 2n, 206)}), run(~T.Lin<27n, 2n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n), T.Lin{mat(2n, 27n, 201), mat(1n, 2n, 202)}, mat(84n, 3n, 203), mat(24n, 2n, 204), T.Lin{mat(2n, 27n, 205), mat(1n, 2n, 206)})))
+    c_conv(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, run(~T.Lin<27n, 2n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 191), mat(1n, 2n, 192)}, mat(70n, 3n, 193), mat(24n, 2n, 194), T.Lin{mat(2n, 27n, 195), mat(1n, 2n, 196)}), run(~T.Lin<27n, 2n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 191), mat(1n, 2n, 192)}, mat(70n, 3n, 193), mat(24n, 2n, 194), T.Lin{mat(2n, 27n, 195), mat(1n, 2n, 196)})),
+    c_conv(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, run(~T.Lin<27n, 2n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2d(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 201), mat(1n, 2n, 202)}, mat(84n, 3n, 203), mat(24n, 2n, 204), T.Lin{mat(2n, 27n, 205), mat(1n, 2n, 206)}), run(~T.Lin<27n, 2n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2d(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n, {==}, {==}), T.Lin{mat(2n, 27n, 201), mat(1n, 2n, 202)}, mat(84n, 3n, 203), mat(24n, 2n, 204), T.Lin{mat(2n, 27n, 205), mat(1n, 2n, 206)})))
 def conv2d() -> U32:
   u32_max(conv_small(), u32_max(conv_big(), conv_stride()))
 
@@ -365,10 +375,27 @@ def c_convnb(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +
 
 def convnb() -> U32:
   max4(
-    c_convnb(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, run(~TA.Mat<2n, 27n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n), mat(2n, 27n, 211), mat(30n, 3n, 212), mat(30n, 2n, 213), mat(2n, 27n, 214)), run(~TA.Mat<2n, 27n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n), mat(2n, 27n, 211), mat(30n, 3n, 212), mat(30n, 2n, 213), mat(2n, 27n, 214))),
-    c_convnb(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, run(~TA.Mat<16n, 27n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~T.Conv2dNB(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n), mat(16n, 27n, 221), mat(2048n, 3n, 222), mat(2048n, 16n, 223), mat(16n, 27n, 224)), run(~TA.Mat<16n, 27n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~G.Conv2dNB(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n), mat(16n, 27n, 221), mat(2048n, 3n, 222), mat(2048n, 16n, 223), mat(16n, 27n, 224))),
-    c_convnb(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, run(~TA.Mat<2n, 27n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n), mat(2n, 27n, 231), mat(70n, 3n, 232), mat(24n, 2n, 233), mat(2n, 27n, 234)), run(~TA.Mat<2n, 27n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n), mat(2n, 27n, 231), mat(70n, 3n, 232), mat(24n, 2n, 233), mat(2n, 27n, 234))),
-    c_convnb(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, run(~TA.Mat<2n, 27n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n), mat(2n, 27n, 241), mat(84n, 3n, 242), mat(24n, 2n, 243), mat(2n, 27n, 244)), run(~TA.Mat<2n, 27n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n), mat(2n, 27n, 241), mat(84n, 3n, 242), mat(24n, 2n, 243), mat(2n, 27n, 244))))
+    c_convnb(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, run(~TA.Mat<2n, 27n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n, {==}, {==}), mat(2n, 27n, 211), mat(30n, 3n, 212), mat(30n, 2n, 213), mat(2n, 27n, 214)), run(~TA.Mat<2n, 27n>, ~TA.Mat<30n, 3n>, ~TA.Mat<30n, 2n>, ~TA.Mat<30n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 4n, 2n, 1n, 0n, 0n, {==}, {==}), mat(2n, 27n, 211), mat(30n, 3n, 212), mat(30n, 2n, 213), mat(2n, 27n, 214))),
+    c_convnb(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, run(~TA.Mat<16n, 27n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~T.Conv2dNB(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n, {==}, {==}), mat(16n, 27n, 221), mat(2048n, 3n, 222), mat(2048n, 16n, 223), mat(16n, 27n, 224)), run(~TA.Mat<16n, 27n>, ~TA.Mat<2048n, 3n>, ~TA.Mat<2048n, 16n>, ~TA.Mat<2048n, 27n>, ~G.Conv2dNB(2n, 3n, 16n, 3n, 31n, 31n, 1n, 0n, 0n, {==}, {==}), mat(16n, 27n, 221), mat(2048n, 3n, 222), mat(2048n, 16n, 223), mat(16n, 27n, 224))),
+    c_convnb(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, run(~TA.Mat<2n, 27n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n, {==}, {==}), mat(2n, 27n, 231), mat(70n, 3n, 232), mat(24n, 2n, 233), mat(2n, 27n, 234)), run(~TA.Mat<2n, 27n>, ~TA.Mat<70n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 6n, 4n, 1n, 1n, 0n, {==}, {==}), mat(2n, 27n, 231), mat(70n, 3n, 232), mat(24n, 2n, 233), mat(2n, 27n, 234))),
+    c_convnb(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, run(~TA.Mat<2n, 27n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~T.Conv2dNB(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n, {==}, {==}), mat(2n, 27n, 241), mat(84n, 3n, 242), mat(24n, 2n, 243), mat(2n, 27n, 244)), run(~TA.Mat<2n, 27n>, ~TA.Mat<84n, 3n>, ~TA.Mat<24n, 2n>, ~TA.Mat<24n, 27n>, ~G.Conv2dNB(2n, 3n, 2n, 3n, 6n, 5n, 1n, 1n, 0n, {==}, {==}), mat(2n, 27n, 241), mat(84n, 3n, 242), mat(24n, 2n, 243), mat(2n, 27n, 244))))
+
+# ---- MaxPool2d: y and dX. Windows that overlap by one row and column (2 images of 3 channels, 9 x 7, k 3, s 2);
+# windows that tile, at a size past 2^14 leaves (4 x 16 x 32 x 32, k 2, s 2); every window over its neighbours, so a
+# cell is the maximum of up to nine of them and dX adds their gradients, on an input of five levels, so that most of its
+# 14,400 windows hold their maximum more than once and the first cell must take it (2 x 8 x 32 x 32, k 3, s 1); and a
+# stride past the kernel, which leaves cells no window reads (1 x 5 x 7 x 5, k 2, s 3) ----
+
+def c_mp(+rows: Nat, +orows: Nat, +c: Nat, a: RR<Unit, TA.Mat<rows, c>, TA.Mat<orows, c>>, z: RR<Unit, TA.Mat<rows, c>, TA.Mat<orows, c>>) -> U32:
+  match a z:
+    case RR{y1, d1, g1} RR{y2, d2, g2}: u32_max(dm(orows, c, y1, y2), dm(rows, c, d1, d2))
+
+def maxpool() -> U32:
+  max4(
+    c_mp(126n, 24n, 3n, run(~Unit, ~TA.Mat<126n, 3n>, ~TA.Mat<24n, 3n>, ~TA.Mat<126n, 3n>, ~T.MaxPool2d(2n, 3n, 6n, 4n, 3n, 1n), Unit{}, mat(126n, 3n, 251), mat(24n, 3n, 252), Unit{}), run(~Unit, ~TA.Mat<126n, 3n>, ~TA.Mat<24n, 3n>, ~TA.Mat<126n, 3n>, ~G.MaxPool2d(2n, 3n, 6n, 4n, 3n, 1n), Unit{}, mat(126n, 3n, 251), mat(24n, 3n, 252), Unit{})),
+    c_mp(4096n, 1024n, 16n, run(~Unit, ~TA.Mat<4096n, 16n>, ~TA.Mat<1024n, 16n>, ~TA.Mat<4096n, 16n>, ~T.MaxPool2d(4n, 16n, 30n, 30n, 2n, 1n), Unit{}, mat(4096n, 16n, 253), mat(1024n, 16n, 254), Unit{}), run(~Unit, ~TA.Mat<4096n, 16n>, ~TA.Mat<1024n, 16n>, ~TA.Mat<4096n, 16n>, ~G.MaxPool2d(4n, 16n, 30n, 30n, 2n, 1n), Unit{}, mat(4096n, 16n, 253), mat(1024n, 16n, 254), Unit{})),
+    c_mp(2048n, 1800n, 8n, run(~Unit, ~TA.Mat<2048n, 8n>, ~TA.Mat<1800n, 8n>, ~TA.Mat<2048n, 8n>, ~T.MaxPool2d(2n, 8n, 29n, 29n, 3n, 0n), Unit{}, matq(2048n, 8n, 255), mat(1800n, 8n, 256), Unit{}), run(~Unit, ~TA.Mat<2048n, 8n>, ~TA.Mat<1800n, 8n>, ~TA.Mat<2048n, 8n>, ~G.MaxPool2d(2n, 8n, 29n, 29n, 3n, 0n), Unit{}, matq(2048n, 8n, 255), mat(1800n, 8n, 256), Unit{})),
+    c_mp(35n, 4n, 5n, run(~Unit, ~TA.Mat<35n, 5n>, ~TA.Mat<4n, 5n>, ~TA.Mat<35n, 5n>, ~T.MaxPool2d(1n, 5n, 5n, 3n, 2n, 2n), Unit{}, mat(35n, 5n, 257), mat(4n, 5n, 258), Unit{}), run(~Unit, ~TA.Mat<35n, 5n>, ~TA.Mat<4n, 5n>, ~TA.Mat<35n, 5n>, ~G.MaxPool2d(1n, 5n, 5n, 3n, 2n, 2n), Unit{}, mat(35n, 5n, 257), mat(4n, 5n, 258), Unit{})))
 
 # ---- GroupNorm: y, dx and the gain's and bias's gradients (added into gradients that are not zero); 8 images of 64
 # pixels in 8 groups of 16 channels, and 3 images of 5 pixels in 3 groups of 2 ----
@@ -386,19 +413,88 @@ def gn1(+s: U32) -> U32:
 def gn() -> U32:
   u32_max(c_gn(512n, 128n, run(~T.LN<128n>, ~TA.Mat<512n, 128n>, ~TA.Mat<512n, 128n>, ~TA.Mat<512n, 128n>, ~T.GroupNorm(8n, 64n, 8n, 16n, 0.00001), lnp(128n, 101), mat(512n, 128n, 103), mat(512n, 128n, 104), lnp(128n, 105)), run(~T.LN<128n>, ~TA.Mat<512n, 128n>, ~TA.Mat<512n, 128n>, ~TA.Mat<512n, 128n>, ~G.GroupNorm(8n, 64n, 8n, 16n, 0.00001), lnp(128n, 101), mat(512n, 128n, 103), mat(512n, 128n, 104), lnp(128n, 105))), gn1(111))
 
+# ---- Conv1d: grouped + strided + dilated, and depthwise k=7 (non-zero initial gradients) ----
+
+def c_conv1d(+n: Nat, +g1: Nat, +cg: Nat, +cog: Nat, +k1: Nat, +ts: Nat, +p: Nat, +s1: Nat, +d1: Nat,
+  a: RR<T.Lin<T.c1k(cg, k1), T.c1ch(g1, cog)>, TA.Mat<Nat.mul(n, T.c1len(k1, d1, ts, p)), T.c1ch(g1, cg)>, TA.Mat<Nat.mul(n, T.c1out(k1, d1, ts, p, s1)), T.c1ch(g1, cog)>>,
+  b: RR<T.Lin<T.c1k(cg, k1), T.c1ch(g1, cog)>, TA.Mat<Nat.mul(n, T.c1len(k1, d1, ts, p)), T.c1ch(g1, cg)>, TA.Mat<Nat.mul(n, T.c1out(k1, d1, ts, p, s1)), T.c1ch(g1, cog)>>) -> U32:
+  match a b:
+    case RR{y1, d1x, g1p} RR{y2, d2x, g2p}:
+      max3(dm(Nat.mul(n, T.c1out(k1, d1, ts, p, s1)), T.c1ch(g1, cog), y1, y2),
+           dm(Nat.mul(n, T.c1len(k1, d1, ts, p)), T.c1ch(g1, cg), d1x, d2x),
+           c_lin(T.c1k(cg, k1), T.c1ch(g1, cog), g1p, g2p))
+
+def conv1d_grp() -> U32:
+  c_conv1d(2n, 1n, 2n, 3n, 2n, 5n, 1n, 1n, 1n,
+    run(~T.Lin<6n, 6n>, ~TA.Mat<16n, 4n>, ~TA.Mat<6n, 6n>, ~TA.Mat<12n, 6n>, ~T.Conv1d(2n, 1n, 2n, 3n, 2n, 5n, 1n, 1n, 1n, 0n, {==}), T.Lin{mat(6n, 6n, 211), mat(1n, 6n, 212)}, mat(16n, 4n, 213), mat(6n, 6n, 214), T.Lin{mat(6n, 6n, 215), mat(1n, 6n, 216)}),
+    run(~T.Lin<6n, 6n>, ~TA.Mat<16n, 4n>, ~TA.Mat<6n, 6n>, ~TA.Mat<12n, 6n>, ~G.Conv1d(2n, 1n, 2n, 3n, 2n, 5n, 1n, 1n, 1n, 0n, {==}), T.Lin{mat(6n, 6n, 211), mat(1n, 6n, 212)}, mat(16n, 4n, 213), mat(6n, 6n, 214), T.Lin{mat(6n, 6n, 215), mat(1n, 6n, 216)}))
+
+def conv1d_dw() -> U32:
+  c_conv1d(2n, 7n, 1n, 1n, 6n, 15n, 3n, 0n, 0n,
+    run(~T.Lin<7n, 8n>, ~TA.Mat<32n, 8n>, ~TA.Mat<32n, 8n>, ~TA.Mat<256n, 7n>, ~T.Conv1d(2n, 7n, 1n, 1n, 6n, 15n, 3n, 0n, 0n, 0n, {==}), T.Lin{mat(8n, 7n, 221), mat(1n, 8n, 222)}, mat(32n, 8n, 223), mat(32n, 8n, 224), T.Lin{mat(8n, 7n, 225), mat(1n, 8n, 226)}),
+    run(~T.Lin<7n, 8n>, ~TA.Mat<32n, 8n>, ~TA.Mat<32n, 8n>, ~TA.Mat<256n, 7n>, ~G.Conv1d(2n, 7n, 1n, 1n, 6n, 15n, 3n, 0n, 0n, 0n, {==}), T.Lin{mat(8n, 7n, 221), mat(1n, 8n, 222)}, mat(32n, 8n, 223), mat(32n, 8n, 224), T.Lin{mat(8n, 7n, 225), mat(1n, 8n, 226)}))
+
+def conv1d() -> U32:
+  u32_max(conv1d_grp(), conv1d_dw())
+
+# ---- ConvTranspose1d: with its bias (stride 4, dilation 2, output_padding 3), and grouped without it (non-zero initial
+# gradients); the shapes are reference/convtranspose1d_check.py's "holes" and "grouped" ----
+
+def c_wb(a: T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, b: T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>) -> U32:
+  match a b:
+    case T.Two{w1, b1} T.Two{w2, b2}: u32_max(dm(2n, 4n, w1, w2), dm(1n, 4n, b1, b2))
+
+def c_ct1b(a: RR<T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, TA.Mat<6n, 2n>, TA.Mat<24n, 4n>>,
+  b: RR<T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, TA.Mat<6n, 2n>, TA.Mat<24n, 4n>>) -> U32:
+  match a b:
+    case RR{y1, d1x, g1p} RR{y2, d2x, g2p}:
+      max3(dm(24n, 4n, y1, y2), dm(6n, 2n, d1x, d2x), c_wb(g1p, g2p))
+
+def ct1_bias() -> U32:
+  c_ct1b(
+    run(~T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, ~TA.Mat<6n, 2n>, ~TA.Mat<24n, 4n>, ~T.Two<TA.Mat<6n, 2n>, Unit>, ~T.ConvTranspose1d(2n, 1n, 1n, 2n, 1n, 2n, 1n, 3n, 1n, 3n, {==}), T.Two{mat(2n, 4n, 231), mat(1n, 4n, 232)}, mat(6n, 2n, 233), mat(24n, 4n, 234), T.Two{mat(2n, 4n, 235), mat(1n, 4n, 236)}),
+    run(~T.Two<TA.Mat<2n, 4n>, TA.Mat<1n, 4n>>, ~TA.Mat<6n, 2n>, ~TA.Mat<24n, 4n>, ~T.Two<TA.Mat<6n, 2n>, Unit>, ~G.ConvTranspose1d(2n, 1n, 1n, 2n, 1n, 2n, 1n, 3n, 1n, 3n, {==}), T.Two{mat(2n, 4n, 231), mat(1n, 4n, 232)}, mat(6n, 2n, 233), mat(24n, 4n, 234), T.Two{mat(2n, 4n, 235), mat(1n, 4n, 236)}))
+
+def c_ct1nb(a: RR<TA.Mat<4n, 12n>, TA.Mat<6n, 4n>, TA.Mat<10n, 6n>>, b: RR<TA.Mat<4n, 12n>, TA.Mat<6n, 4n>, TA.Mat<10n, 6n>>) -> U32:
+  match a b:
+    case RR{y1, d1x, g1p} RR{y2, d2x, g2p}:
+      max3(dm(10n, 6n, y1, y2), dm(6n, 4n, d1x, d2x), dm(4n, 12n, g1p, g2p))
+
+def ct1_grouped() -> U32:
+  c_ct1nb(
+    run(~TA.Mat<4n, 12n>, ~TA.Mat<6n, 4n>, ~TA.Mat<10n, 6n>, ~TA.Mat<6n, 4n>, ~T.ConvTranspose1dNB(2n, 1n, 2n, 3n, 3n, 2n, 2n, 1n, 0n, 1n, {==}), mat(4n, 12n, 241), mat(6n, 4n, 242), mat(10n, 6n, 243), mat(4n, 12n, 244)),
+    run(~TA.Mat<4n, 12n>, ~TA.Mat<6n, 4n>, ~TA.Mat<10n, 6n>, ~TA.Mat<6n, 4n>, ~G.ConvTranspose1dNB(2n, 1n, 2n, 3n, 3n, 2n, 2n, 1n, 0n, 1n, {==}), mat(4n, 12n, 241), mat(6n, 4n, 242), mat(10n, 6n, 243), mat(4n, 12n, 244)))
+
+def convtranspose1d() -> U32:
+  u32_max(ct1_bias(), ct1_grouped())
+
 # every case, on one line
 def all_cases() -> IO(Unit):
-  IO.print(U32.show(silu()) ++ " " ++ U32.show(mul2()) ++ " " ++ U32.show(sumdup()) ++ " " ++ U32.show(rms()) ++ " " ++ U32.show(rope()) ++ " " ++ U32.show(attn()) ++ " " ++ U32.show(step(T.SGD{0.01}, 0n)) ++ " " ++ U32.show(step(T.Momentum{0.01, 0.9}, 1n)) ++ " " ++ U32.show(step(T.Opt.at(T.CAdamW{0.001, 0.9, 0.999, 0.00000001, 0.01, 0.1, 0.001}, 0.1, 0.001), 2n)) ++ " " ++ U32.show(mse()) ++ " " ++ U32.show(emb()) ++ " " ++ U32.show(ce()) ++ " " ++ U32.show(attn_small()) ++ " " ++ U32.show(gn()) ++ " " ++ U32.show(attnf()) ++ " " ++ U32.show(attnf_small()) ++ " " ++ U32.show(conv2d()) ++ " " ++ U32.show(gelue_y()) ++ " " ++ U32.show(gelue_dx()) ++ " " ++ U32.show(tile_y()) ++ " " ++ U32.show(tile_dx()) ++ " " ++ U32.show(rope2_y()) ++ " " ++ U32.show(rope2_dx()) ++ " " ++ U32.show(convnb()))
+  IO.print(U32.show(silu()) ++ " " ++ U32.show(mul2()) ++ " " ++ U32.show(sumdup()) ++ " " ++ U32.show(rms()) ++ " " ++ U32.show(rope()) ++ " " ++ U32.show(attn()) ++ " " ++ U32.show(step(T.SGD{0.01}, 0n)) ++ " " ++ U32.show(step(T.Momentum{0.01, 0.9}, 1n)) ++ " " ++ U32.show(step(T.Opt.at(T.CAdamW{0.001, 0.9, 0.999, 0.00000001, 0.01, 0.1, 0.001}, 0.1, 0.001), 2n)) ++ " " ++ U32.show(mse()) ++ " " ++ U32.show(emb()) ++ " " ++ U32.show(ce()) ++ " " ++ U32.show(attn_small()) ++ " " ++ U32.show(gn()) ++ " " ++ U32.show(attnf()) ++ " " ++ U32.show(attnf_small()) ++ " " ++ U32.show(conv2d()) ++ " " ++ U32.show(gelue_y()) ++ " " ++ U32.show(gelue_dx()) ++ " " ++ U32.show(tile_y()) ++ " " ++ U32.show(tile_dx()) ++ " " ++ U32.show(rope2_y()) ++ " " ++ U32.show(rope2_dx()) ++ " " ++ U32.show(convnb()) ++ " " ++ U32.show(maxpool()) ++ " " ++ U32.show(conv1d()) ++ " " ++ U32.show(convtranspose1d()))
 
-# case k alone (0 = SiLU .. 11 = CrossEntropy, 12 = attention at small sizes, 13 = GroupNorm, 14 = full attention at
-# SmolLM2's sizes, 15 = full attention at small sizes, 16 = Conv2d, 17 = GELUErf's y, 18 = its dx, 19 = Tile's y, 20 = its dx, 21 = RoPE2d's y, 22 = its dx, 23 = Conv2dNB). In the line above, a case's bangs can follow host work in the same
+# case k alone (0 = SiLU .. 24 = MaxPool2d, 25 = Conv1d, 26 = ConvTranspose1d). In the line above, a case's bangs can follow host work in the same
 # evaluation and then run on the CPU threads: under nsys, the whole line made 15 bangs on the device, and cross-entropy
 # read 0 ulps there against 4 alone. So make gpu runs each case as its own program (nsys: every case's bangs on the
 # device, 2026-10-21).
+def one_26(k: Nat) -> U32:
+  match k:
+    case 0n: convtranspose1d()
+    case 1n+q: 4294967295
+
+def one_25(k: Nat) -> U32:
+  match k:
+    case 0n: conv1d()
+    case 1n+q: one_26(q)
+
+def one_24(k: Nat) -> U32:
+  match k:
+    case 0n: maxpool()
+    case 1n+q: one_25(q)
+
 def one_23(k: Nat) -> U32:
   match k:
     case 0n: convnb()
-    case 1n+q: 4294967295
+    case 1n+q: one_24(q)
 
 def one_22(k: Nat) -> U32:
   match k:

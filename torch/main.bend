@@ -117,47 +117,62 @@ type PA<-P: Type> is Type:
   PA{p: P, xs: Array<F32>, off: U32}
 
 type Layer<-P: Type, -X: Type, -Y: Type, -S: Type> is Type:
-  Layer{fwd: P -> X -> Fwd<P, Y, S>, bwd: P -> S -> Y -> P -> Bwd<P, X>, step: Opt -> P -> P -> OptState<P> -> Step<P>, zeros: Unit -> P, dump: P -> PL<P>, load: P -> Array<F32> -> U32 -> PA<P>, store: P -> Array<F32> -> U32 -> PA<P>, count: Unit -> U32}
+  Layer{fwd: P -> X -> Fwd<P, Y, S>, bwd: P -> S -> Y -> P -> Bwd<P, X>, step: Opt -> P -> P -> OptState<P> -> Step<P>, zeros: Unit -> P, dump: P -> PL<P>, load: P -> Array<F32> -> U32 -> PA<P>, store: P -> Array<F32> -> U32 -> PA<P>, count: Unit -> U32, init: Unit -> P}
 
 def Layer.fwd(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, p: P, x: X) -> Fwd<P, Y, S>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
       fwd(p, x)
 
 def Layer.bwd(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, p: P, s: S, dy: Y, g: P) -> Bwd<P, X>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
       bwd(p, s, dy, g)
 
 def Layer.step(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, +o: Opt, p: P, g: P, st: OptState<P>) -> Step<P>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
       step(o, p, g, st)
 
 def Layer.zeros(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>) -> P:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
       zeros(Unit{})
+
+# The initializer is separate from zeros: zeros is the additive identity that
+# Train.new gives the gradient and OptState.new the moments, so a layer whose
+# parameters should start at one (a norm's gain) overrides init only.
+def Layer.init(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>) -> P:
+  match l:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
+      init(Unit{})
+
+# Replace a layer's initializer, keeping its forward, backward, step and round trip.
+def WithInit(-P: Type, -X: Type, -Y: Type, -S: Type,
+  l: Layer<P, X, Y, S>, init: Unit -> P) -> Layer<P, X, Y, S>:
+  match l:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, _}:
+      Layer{fwd, bwd, step, zeros, dump, load, store, count, init}
 
 # every number of the parameters, in the layer's fixed order (the parameters handed back)
 def Layer.dump(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, p: P) -> PL<P>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}:
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}:
       dump(p)
 
 # Parameters overwritten from xs at an element offset, in dump order; xs and the next offset come back.
 def Layer.load(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, p: P, xs: Array<F32>, off: U32) -> PA<P>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}: load(p, xs, off)
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}: load(p, xs, off)
 
 # The parameters copied into xs from an element offset, in dump order (load's inverse); xs and the next offset come back.
 def Layer.store(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>, p: P, xs: Array<F32>, off: U32) -> PA<P>:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}: store(p, xs, off)
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}: store(p, xs, off)
 
 def Layer.count(-P: Type, -X: Type, -Y: Type, -S: Type, l: Layer<P, X, Y, S>) -> U32:
   match l:
-    case Layer{fwd, bwd, step, zeros, dump, load, store, count}: count(Unit{})
+    case Layer{fwd, bwd, step, zeros, dump, load, store, count, init}: count(Unit{})
 
 # =====================================================================================================
 # Element-wise kernels (templates: one copy per function, no closure at run time)
@@ -751,7 +766,7 @@ def lin_zeros(+i: Nat, +o: Nat) -> Lin<i, o>:
 
 # a linear layer from i to o features on batches of n rows; its products run in 2^par blocks of rows
 def Linear(+n: Nat, +i: Nat, +o: Nat, +par: Nat) -> Layer<Lin<i, o>, TA.Mat<n, i>, TA.Mat<n, o>, TA.Mat<n, i>>:
-  Layer{p => x => lin_fwd(n, i, o, par, p, x), p => s => dy => g => lin_bwd(n, i, o, par, p, s, dy, g), op => p => g => st => lin_step(i, o, op, p, g, st), u => lin_zeros(i, o), p => lin_dump(i, o, p), p => xs => off => lin_load(i, o, p, xs, off), p => xs => off => lin_store(i, o, p, xs, off), u => U32.from_nat(Nat.mul(o, 1n+i))}
+  Layer{p => x => lin_fwd(n, i, o, par, p, x), p => s => dy => g => lin_bwd(n, i, o, par, p, s, dy, g), op => p => g => st => lin_step(i, o, op, p, g, st), u => lin_zeros(i, o), p => lin_dump(i, o, p), p => xs => off => lin_load(i, o, p, xs, off), p => xs => off => lin_store(i, o, p, xs, off), u => U32.from_nat(Nat.mul(o, 1n+i)), u => lin_zeros(i, o)}
 
 # the first layer of a model, whose input (the data) needs no gradient, as an input without requires_grad in PyTorch:
 # the backward pass computes dW and db only, skipping dX = dY·W (a third of a linear layer's work), and returns zeros
@@ -767,7 +782,7 @@ def linf_bwd(+n: Nat, +i: Nat, +o: Nat, +par: Nat, p: Lin<i, o>, x: TA.Mat<n, i>
       linf_b3(n, i, o, w, b, gb, TA.Mat.matmul_tn_acc(o, n, i, par, dy, x, gw))
 
 def LinearFirst(+n: Nat, +i: Nat, +o: Nat, +par: Nat) -> Layer<Lin<i, o>, TA.Mat<n, i>, TA.Mat<n, o>, TA.Mat<n, i>>:
-  Layer{p => x => lin_fwd(n, i, o, par, p, x), p => s => dy => g => linf_bwd(n, i, o, par, p, s, dy, g), op => p => g => st => lin_step(i, o, op, p, g, st), u => lin_zeros(i, o), p => lin_dump(i, o, p), p => xs => off => lin_load(i, o, p, xs, off), p => xs => off => lin_store(i, o, p, xs, off), u => U32.from_nat(Nat.mul(o, 1n+i))}
+  Layer{p => x => lin_fwd(n, i, o, par, p, x), p => s => dy => g => linf_bwd(n, i, o, par, p, s, dy, g), op => p => g => st => lin_step(i, o, op, p, g, st), u => lin_zeros(i, o), p => lin_dump(i, o, p), p => xs => off => lin_load(i, o, p, xs, off), p => xs => off => lin_store(i, o, p, xs, off), u => U32.from_nat(Nat.mul(o, 1n+i)), u => lin_zeros(i, o)}
 
 # =====================================================================================================
 # Layers without parameters
@@ -796,7 +811,7 @@ def act_b2(-n: Nat, -c: Nat, r: TA.MPair<n, c>) -> Bwd<Unit, TA.Mat<n, c>>:
       Bwd{Unit{}, dx, Unit{}}
 
 def ActOut(~f: @+a: F32 -> F32, ~d: @+a: F32 -> @+b: F32 -> F32, +n: Nat, +c: Nat) -> Layer<Unit, TA.Mat<n, c>, TA.Mat<n, c>, TA.Mat<n, c>>:
-  Layer{p => x => act_f2(n, c, TA.Mat.clone(n, c, Ew.map(~f, n, c, x))), p => s => dy => g => act_b2(n, c, Ew.zip(~d, n, c, dy, s)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => act_f2(n, c, TA.Mat.clone(n, c, Ew.map(~f, n, c, x))), p => s => dy => g => act_b2(n, c, Ew.zip(~d, n, c, dy, s)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # relu(x) = x unless x < 0 (so relu(NaN) = NaN and relu(-0) = -0); its gradient is +0 where the output is <= 0 and
 # passes everywhere else, NaN included (PyTorch's threshold_backward)
@@ -891,7 +906,7 @@ def pair_store(~P1: Type, ~X1: Type, ~Y1: Type, ~S1: Type, ~P2: Type, ~X2: Type,
 
 def Seq(~P1: Type, ~P2: Type, ~X: Type, ~Y: Type, ~Z: Type, ~S1: Type, ~S2: Type, ~la: Layer<P1, X, Y, S1>, ~lb: Layer<P2, Y, Z, S2>) -> Layer<Two<P1, P2>, X, Z, Two<S1, S2>>:
   # bend-lint: disable-next bend-lint-rules/performance/gpu_fit -- zeros are made once per run (Train.new, OptState.new), and pair_zeros already forks not-expected-because: the combinators nest, so a bang here would run inside a bang
-  Layer{p => x => seq_fwd(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, p, x), p => s => dz => g => seq_bwd(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, p, s, dz, g), op => p => g => st => seq_step(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X, Y, S1, la) + Layer.count(P2, Y, Z, S2, lb) : U32)}
+  Layer{p => x => seq_fwd(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, p, x), p => s => dz => g => seq_bwd(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, p, s, dz, g), op => p => g => st => seq_step(~P1, ~P2, ~X, ~Y, ~Z, ~S1, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X, ~Y, ~S1, ~P2, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X, Y, S1, la) + Layer.count(P2, Y, Z, S2, lb) : U32), u => Two{Layer.init(P1, X, Y, S1, la), Layer.init(P2, Y, Z, S2, lb)}}
 
 # Owned layer composition for dimensions read at run time. Each child record is opened once; each closure goes to
 # exactly one corresponding closure of the composite layer. The template-based Seq above keeps its existing laws.
@@ -933,8 +948,8 @@ def seq_at_store(-P1: Type, -P2: Type, la: P1 -> Array<F32> -> U32 -> PA<P1>, lb
 
 def Seq.at(-P1: Type, -P2: Type, -X: Type, -Y: Type, -Z: Type, -S1: Type, -S2: Type, a: Layer<P1, X, Y, S1>, b: Layer<P2, Y, Z, S2>) -> Layer<Two<P1, P2>, X, Z, Two<S1, S2>>:
   match a b:
-    case Layer{fa, ba, sa, za, da, la, ta, na} Layer{fb, bb, sb, zb, db, lb, tb, nb}:
-      Layer{p => x => seq_at_f(P1, P2, X, Y, Z, S1, S2, fa, fb, p, x), p => s => dz => g => seq_at_b(P1, P2, X, Y, Z, S1, S2, ba, bb, p, s, dz, g), op => p => g => st => seq_at_step(P1, P2, sa, sb, op, p, g, OptState.split(P1, P2, st)), u => Two{za(Unit{}), zb(Unit{})}, p => seq_at_dump(P1, P2, da, db, p), p => xs => off => seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32)}
+    case Layer{fa, ba, sa, za, da, la, ta, na, ia} Layer{fb, bb, sb, zb, db, lb, tb, nb, ib}:
+      Layer{p => x => seq_at_f(P1, P2, X, Y, Z, S1, S2, fa, fb, p, x), p => s => dz => g => seq_at_b(P1, P2, X, Y, Z, S1, S2, ba, bb, p, s, dz, g), op => p => g => st => seq_at_step(P1, P2, sa, sb, op, p, g, OptState.split(P1, P2, st)), u => Two{za(Unit{}), zb(Unit{})}, p => seq_at_dump(P1, P2, da, db, p), p => xs => off => seq_at_load(P1, P2, la, lb, p, xs, off), p => xs => off => seq_at_store(P1, P2, ta, tb, p, xs, off), u => (na(Unit{}) + nb(Unit{}) : U32), u => Two{ia(Unit{}), ib(Unit{})}}
 
 # =====================================================================================================
 # Losses: the mean loss over the batch, and its gradient with respect to the output
@@ -963,6 +978,12 @@ def OptState.new(~P: Type, ~X: Type, ~Y: Type, ~S: Type, ~m: Layer<P, X, Y, S>, 
 # loss after the first is NaN, as with one given later through Train.with_cfg.
 def Train.new(~P: Type, ~X: Type, ~Y: Type, ~S: Type, ~m: Layer<P, X, Y, S>, +cfg: OptCfg, p: P) -> Train<P>:
   Train{p, Layer.zeros(P, X, Y, S, m), OptState.new(~P, ~X, ~Y, ~S, ~m, cfg), cfg, 0.0, 0.0, 0.0}
+
+# The parameters from Layer.init, the gradient and the moments still from zeros:
+# an initializer must never seed the optimizer state.
+def Train.init(~P: Type, ~X: Type, ~Y: Type, ~S: Type, ~m: Layer<P, X, Y, S>, +cfg: OptCfg) -> Train<P>:
+  Train{Layer.init(P, X, Y, S, m), Layer.zeros(P, X, Y, S, m),
+    OptState.new(~P, ~X, ~Y, ~S, ~m, cfg), cfg, 0.0, 0.0, 0.0}
 
 def ts5(-P: Type, +cfg: OptCfg, +l: F32, +p1: F32, +p2: F32, r: Step<P>) -> Train<P>:
   match r:
@@ -1018,7 +1039,7 @@ def train_at_f(-P: Type, -X: Type, -Y: Type, -S: Type, -Target: Type, bf: P -> S
 
 def Train.step_at(-P: Type, -X: Type, -Y: Type, -S: Type, -Target: Type, m: Layer<P, X, Y, S>, loss: Y -> Target -> LossOut<Y>, tr: Train<P>, x: X, t: Target) -> Train<P>:
   match m tr:
-    case Layer{ff, bf, sf, zeros, dump, load, store, count} Train{p, g, st, cfg, p1, p2, l}:
+    case Layer{ff, bf, sf, zeros, dump, load, store, count, init} Train{p, g, st, cfg, p1, p2, l}:
       train_at_f(P, X, Y, S, Target, bf, sf, loss, cfg, g, st, p1, p2, t, ff(p, x))
 
 # The same training state under another configuration from the next step on, for a schedule or a change mid-run. It
@@ -1077,7 +1098,7 @@ def ta_at_f(-P: Type, -X: Type, -Y: Type, -S: Type, -Target: Type, bf: P -> S ->
 # Train.accumulate for one owned model (Train.step_at's form): its fwd and bwd closures run once, its step is not used
 def Train.accumulate_at(-P: Type, -X: Type, -Y: Type, -S: Type, -Target: Type, m: Layer<P, X, Y, S>, loss: Y -> Target -> LossOut<Y>, tr: Train<P>, x: X, t: Target) -> Train<P>:
   match m tr:
-    case Layer{ff, bf, sf, zeros, dump, load, store, count} Train{p, g, st, cfg, p1, p2, l}:
+    case Layer{ff, bf, sf, zeros, dump, load, store, count, init} Train{p, g, st, cfg, p1, p2, l}:
       ta_at_f(P, X, Y, S, Target, bf, loss, cfg, g, st, p1, p2, t, ff(p, x))
 
 def tf_at(-P: Type, sf: Opt -> P -> P -> OptState<P> -> Step<P>, +cfg: OptCfg, st: OptState<P>, +p1: F32, +p2: F32, +l: F32, p: P, g: P) -> Train<P>:
@@ -1088,7 +1109,7 @@ def tf_at(-P: Type, sf: Opt -> P -> P -> OptState<P> -> Step<P>, +cfg: OptCfg, s
 # Train.flush for one owned model: its step closure runs once
 def Train.flush_at(-P: Type, -X: Type, -Y: Type, -S: Type, m: Layer<P, X, Y, S>, tr: Train<P>) -> Train<P>:
   match m tr:
-    case Layer{ff, bf, sf, zeros, dump, load, store, count} Train{p, g, st, cfg, p1, p2, l}:
+    case Layer{ff, bf, sf, zeros, dump, load, store, count, init} Train{p, g, st, cfg, p1, p2, l}:
       tf_at(P, sf, cfg, st, p1, p2, l, p, g)
 
 # a[i] = a[i] / k for the n numbers from i; ra holds the array and a[i], already read
@@ -1193,7 +1214,7 @@ def acti_f3(~f: @+a: F32 -> F32, +n: Nat, +c: Nat, m: TA.MM2<n, c>) -> Fwd<Unit,
       Fwd{Unit{}, Ew.map(~f, n, c, x), s}
 
 def ActIn(~f: @+a: F32 -> F32, ~d: @+a: F32 -> @+b: F32 -> F32, +n: Nat, +c: Nat) -> Layer<Unit, TA.Mat<n, c>, TA.Mat<n, c>, TA.Mat<n, c>>:
-  Layer{p => x => acti_f3(~f, n, c, TA.Mat.clone(n, c, x)), p => s => dy => g => act_b2(n, c, Ew.zip(~d, n, c, dy, s)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => acti_f3(~f, n, c, TA.Mat.clone(n, c, x)), p => s => dy => g => act_b2(n, c, Ew.zip(~d, n, c, dy, s)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 def sigmoid_v(+x: F32) -> F32:
   (1.0 / (1.0 + F32.exp(F32.neg(x)) : F32) : F32)
@@ -1428,7 +1449,7 @@ def drop_store(d: DropP, xs: Array<F32>, +off: U32) -> PA<DropP>:
     case DropP{+c}: PA{DropP{c}, Array.set(F32, xs, off, bitcast(c)), (off + 1 : U32)}
 
 def Dropout(+n: Nat, +c: Nat, +p: F32, +seed: U32) -> Layer<DropP, TA.Mat<n, c>, TA.Mat<n, c>, TA.Mat<n, c>>:
-  Layer{d => x => drop_fwd(n, c, seed, p, d, x), d => s => dy => g => drop_b2(n, c, d, g, Ew.zip(~f32_mul, n, c, dy, s)), op => d => g => st => drop_step(op, d, g, st), u => DropP{0}, d => drop_dump(d), d => xs => off => drop_load(d, xs, off), d => xs => off => drop_store(d, xs, off), u => 1}
+  Layer{d => x => drop_fwd(n, c, seed, p, d, x), d => s => dy => g => drop_b2(n, c, d, g, Ew.zip(~f32_mul, n, c, dy, s)), op => d => g => st => drop_step(op, d, g, st), u => DropP{0}, d => drop_dump(d), d => xs => off => drop_load(d, xs, off), d => xs => off => drop_store(d, xs, off), u => 1, u => DropP{0}}
 
 # =====================================================================================================
 # Row kernels over arrays: loops over a row of a flat array by index. Every sum runs left to right from +0.0 and every
@@ -1582,7 +1603,7 @@ def sm_bwd(+n: Nat, +c: Nat, s: TA.Mat<n, c>, dy: TA.Mat<n, c>) -> Bwd<Unit, TA.
 
 # softmax over each row; saves its output
 def Softmax(+n: Nat, +c: Nat) -> Layer<Unit, TA.Mat<n, c>, TA.Mat<n, c>, TA.Mat<n, c>>:
-  Layer{p => x => sm_fwd(n, c, x), p => s => dy => g => sm_bwd(n, c, s, dy), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => sm_fwd(n, c, x), p => s => dy => g => sm_bwd(n, c, s, dy), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # log_softmax(x) = (x - max) - log(sum(exp(x - max))), as PyTorch's CPU kernel
 
@@ -1662,7 +1683,7 @@ def lsm_bwd(+n: Nat, +c: Nat, s: TA.Mat<n, c>, dy: TA.Mat<n, c>) -> Bwd<Unit, TA
       dx_fin(n, c, lsmb_rows(Nat.sub(n, 1n), 0, c, A2{d, y}))
 
 def LogSoftmax(+n: Nat, +c: Nat) -> Layer<Unit, TA.Mat<n, c>, TA.Mat<n, c>, TA.Mat<n, c>>:
-  Layer{p => x => lsm_fwd(n, c, x), p => s => dy => g => lsm_bwd(n, c, s, dy), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => lsm_fwd(n, c, x), p => s => dy => g => lsm_bwd(n, c, s, dy), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # ---- RMSNorm: y = g * (x / sqrt(mean(x^2) + eps)); its parameter is the gain g (1 x d) ----
 
@@ -1820,7 +1841,7 @@ def rms_bwd(+n: Nat, +d: Nat, +eps: F32, p: TA.Mat<1n, d>, x: TA.Mat<n, d>, dy: 
 
 # RMSNorm over rows of d numbers, with a learned gain (Llama's norm); saves its input
 def RMSNorm(+n: Nat, +d: Nat, +eps: F32) -> Layer<TA.Mat<1n, d>, TA.Mat<n, d>, TA.Mat<n, d>, TA.Mat<n, d>>:
-  Layer{p => x => rms_fwd(n, d, eps, p, x), p => s => dy => g => rms_bwd(n, d, eps, p, s, dy, g), op => p => g => st => mat_step(1n, d, op, p, g, st), u => TA.Mat.zeros(1n, d), p => Mat.dump(1n, d, p), p => xs => off => Mat.restore(1n, d, p, xs, off), p => xs => off => Mat.store(1n, d, p, xs, off), u => U32.from_nat(d)}
+  Layer{p => x => rms_fwd(n, d, eps, p, x), p => s => dy => g => rms_bwd(n, d, eps, p, s, dy, g), op => p => g => st => mat_step(1n, d, op, p, g, st), u => TA.Mat.zeros(1n, d), p => Mat.dump(1n, d, p), p => xs => off => Mat.restore(1n, d, p, xs, off), p => xs => off => Mat.store(1n, d, p, xs, off), u => U32.from_nat(d), u => TA.Mat.fill(1n, d, 1.0)}
 
 # ---- LayerNorm: y = (x - mean) / sqrt(var + eps) * g + b, var the biased variance ----
 
@@ -2006,7 +2027,7 @@ def ln_store(+d: Nat, p: LN<d>, xs: Array<F32>, off: U32) -> PA<LN<d>>:
     case LN{g, b}: ln_store2(d, b, Mat.store(1n, d, g, xs, off))
 
 def LayerNorm(+n: Nat, +d: Nat, +eps: F32) -> Layer<LN<d>, TA.Mat<n, d>, TA.Mat<n, d>, TA.Mat<n, d>>:
-  Layer{p => x => ln_fwd(n, d, eps, p, x), p => s => dy => g => ln_bwd(n, d, eps, p, s, dy, g), op => p => g => st => ln_step(d, op, p, g, st), u => LN{TA.Mat.zeros(1n, d), TA.Mat.zeros(1n, d)}, p => ln_dump(d, p), p => xs => off => ln_load(d, p, xs, off), p => xs => off => ln_store(d, p, xs, off), u => U32.from_nat(Nat.mul(2n, d))}
+  Layer{p => x => ln_fwd(n, d, eps, p, x), p => s => dy => g => ln_bwd(n, d, eps, p, s, dy, g), op => p => g => st => ln_step(d, op, p, g, st), u => LN{TA.Mat.zeros(1n, d), TA.Mat.zeros(1n, d)}, p => ln_dump(d, p), p => xs => off => ln_load(d, p, xs, off), p => xs => off => ln_store(d, p, xs, off), u => U32.from_nat(Nat.mul(2n, d)), u => LN{TA.Mat.fill(1n, d, 1.0), TA.Mat.zeros(1n, d)}}
 
 # ---- GroupNorm: LayerNorm over one image's group of channels, with a gain and a bias per channel ----
 # Images are channels last: x is (n·hw) x c with c = ng·cg, image s owns rows s·hw .. s·hw + hw - 1 and group k columns
@@ -2130,7 +2151,7 @@ def gn_bwd(+n: Nat, +hw: Nat, +ng: Nat, +cg: Nat, +eps: F32, p: LN<Nat.mul(ng, c
 
 # GroupNorm over n images of hw pixels and ng groups of cg channels, channels last; its parameters are LayerNorm's
 def GroupNorm(+n: Nat, +hw: Nat, +ng: Nat, +cg: Nat, +eps: F32) -> Layer<LN<Nat.mul(ng, cg)>, TA.Mat<Nat.mul(n, hw), Nat.mul(ng, cg)>, TA.Mat<Nat.mul(n, hw), Nat.mul(ng, cg)>, TA.Mat<Nat.mul(n, hw), Nat.mul(ng, cg)>>:
-  Layer{p => x => gn_fwd(n, hw, ng, cg, eps, p, x), p => s => dy => g => gn_bwd(n, hw, ng, cg, eps, p, s, dy, g), op => p => g => st => ln_step(Nat.mul(ng, cg), op, p, g, st), u => LN{TA.Mat.zeros(1n, Nat.mul(ng, cg)), TA.Mat.zeros(1n, Nat.mul(ng, cg))}, p => ln_dump(Nat.mul(ng, cg), p), p => xs => off => ln_load(Nat.mul(ng, cg), p, xs, off), p => xs => off => ln_store(Nat.mul(ng, cg), p, xs, off), u => U32.from_nat(Nat.mul(2n, Nat.mul(ng, cg)))}
+  Layer{p => x => gn_fwd(n, hw, ng, cg, eps, p, x), p => s => dy => g => gn_bwd(n, hw, ng, cg, eps, p, s, dy, g), op => p => g => st => ln_step(Nat.mul(ng, cg), op, p, g, st), u => LN{TA.Mat.zeros(1n, Nat.mul(ng, cg)), TA.Mat.zeros(1n, Nat.mul(ng, cg))}, p => ln_dump(Nat.mul(ng, cg), p), p => xs => off => ln_load(Nat.mul(ng, cg), p, xs, off), p => xs => off => ln_store(Nat.mul(ng, cg), p, xs, off), u => U32.from_nat(Nat.mul(2n, Nat.mul(ng, cg))), u => LN{TA.Mat.fill(1n, Nat.mul(ng, cg), 1.0), TA.Mat.zeros(1n, Nat.mul(ng, cg))}}
 
 # =====================================================================================================
 # Embedding: row i of the output is row ids[i] of the table (v x d); the gradient adds each row back
@@ -2182,7 +2203,7 @@ def emb_bwd(+n: Nat, +v: Nat, +d: Nat, e: TA.Mat<v, d>, ids: List<&2, Nat>, dy: 
 
 # a table of v rows of d numbers, looked up by n ids; an id has no gradient, so dX is the empty list
 def Embedding(+n: Nat, +v: Nat, +d: Nat) -> Layer<TA.Mat<v, d>, List<&2, Nat>, TA.Mat<n, d>, List<&2, Nat>>:
-  Layer{p => x => emb_f(n, v, d, x, p), p => s => dy => g => emb_bwd(n, v, d, p, s, dy, g), op => p => g => st => mat_step(v, d, op, p, g, st), u => TA.Mat.zeros(v, d), p => Mat.dump(v, d, p), p => xs => off => Mat.restore(v, d, p, xs, off), p => xs => off => Mat.store(v, d, p, xs, off), u => U32.from_nat(Nat.mul(v, d))}
+  Layer{p => x => emb_f(n, v, d, x, p), p => s => dy => g => emb_bwd(n, v, d, p, s, dy, g), op => p => g => st => mat_step(v, d, op, p, g, st), u => TA.Mat.zeros(v, d), p => Mat.dump(v, d, p), p => xs => off => Mat.restore(v, d, p, xs, off), p => xs => off => Mat.store(v, d, p, xs, off), u => U32.from_nat(Nat.mul(v, d)), u => TA.Mat.zeros(v, d)}
 
 # =====================================================================================================
 # Linear without bias: y = x·Wᵀ (Llama's projections)
@@ -2204,14 +2225,28 @@ def lnb_b2(+n: Nat, +i: Nat, +o: Nat, +par: Nat, x: TA.Mat<n, i>, g: TA.Mat<o, i
       lnb_b3(n, i, o, w, dx, TA.Mat.matmul_tn_acc(o, n, i, par, dy, x, g))
 
 def LinearNB(+n: Nat, +i: Nat, +o: Nat, +par: Nat) -> Layer<TA.Mat<o, i>, TA.Mat<n, i>, TA.Mat<n, o>, TA.Mat<n, i>>:
-  Layer{w => x => lnb_f2(n, i, o, TA.Mat.matmul_nt(n, i, o, par, x, w)), w => s => dy => g => lnb_b2(n, i, o, par, s, g, TA.Mat.matmul_precise(n, o, i, par, dy, w)), op => p => g => st => mat_step(o, i, op, p, g, st), u => TA.Mat.zeros(o, i), p => Mat.dump(o, i, p), p => xs => off => Mat.restore(o, i, p, xs, off), p => xs => off => Mat.store(o, i, p, xs, off), u => U32.from_nat(Nat.mul(o, i))}
+  Layer{w => x => lnb_f2(n, i, o, TA.Mat.matmul_nt(n, i, o, par, x, w)), w => s => dy => g => lnb_b2(n, i, o, par, s, g, TA.Mat.matmul_precise(n, o, i, par, dy, w)), op => p => g => st => mat_step(o, i, op, p, g, st), u => TA.Mat.zeros(o, i), p => Mat.dump(o, i, p), p => xs => off => Mat.restore(o, i, p, xs, off), p => xs => off => Mat.store(o, i, p, xs, off), u => U32.from_nat(Nat.mul(o, i)), u => TA.Mat.zeros(o, i)}
 
 # =====================================================================================================
 # Combinators: Id, Fork (one input to two layers), Both (two inputs, two layers), Add2, Mul2, Residual
 # =====================================================================================================
 
 def Id(~X: Type) -> Layer<Unit, X, X, Unit>:
-  Layer{p => x => Fwd{p, x, Unit{}}, p => s => dy => g => Bwd{p, dy, g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => Fwd{p, x, Unit{}}, p => s => dy => g => Bwd{p, dy, g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
+
+# ---- Rewire: a parameter-free layer with a caller-supplied forward and gradient map ----
+# The caller supplies b: Y -> X to move the output gradient back to the input. For an inverse backward, b must be
+# the inverse of f on the gradient; the type checks only the shapes, and nothing checks that relation.
+# two_swap is one such involution: (a, (b, c)) to (b, (a, c)), useful when Fork and Both cannot regroup a pair.
+def two_swap(-A: Type, -B: Type, -C: Type, x: Two<A, Two<B, C>>) -> Two<B, Two<A, C>>:
+  match x:
+    case Two{a, r}:
+      match r:
+        case Two{b, c}:
+          Two{b, Two{a, c}}
+
+def Rewire(~X: Type, ~Y: Type, ~f: X -> Y, ~b: Y -> X) -> Layer<Unit, X, Y, Unit>:
+  Layer{p => x => Fwd{p, f(x), Unit{}}, p => s => dy => g => Bwd{p, b(dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # one optimizer step on two layers' parameters, of any types
 def pair_step2(~P1: Type, ~X1: Type, ~Y1: Type, ~S1: Type, ~P2: Type, ~X2: Type, ~Y2: Type, ~S2: Type, ~la: Layer<P1, X1, Y1, S1>, ~lb: Layer<P2, X2, Y2, S2>, +op: Opt, p: Two<P1, P2>, g: Two<P1, P2>, st: Two<OptState<P1>, OptState<P2>>) -> Step<Two<P1, P2>>:
@@ -2262,7 +2297,7 @@ def fork_fwd(~P1: Type, ~P2: Type, ~X: Type, ~Y1: Type, ~Y2: Type, ~S1: Type, ~S
 
 def Fork(~P1: Type, ~P2: Type, ~X: Type, ~Y1: Type, ~Y2: Type, ~S1: Type, ~S2: Type, ~dup: X -> Two<X, X>, ~add: X -> X -> X, ~la: Layer<P1, X, Y1, S1>, ~lb: Layer<P2, X, Y2, S2>) -> Layer<Two<P1, P2>, X, Two<Y1, Y2>, Two<S1, S2>>:
   # bend-lint: disable-next bend-lint-rules/performance/gpu_fit -- zeros are made once per run (Train.new, OptState.new), and pair_zeros already forks not-expected-because: the combinators nest, so a bang here would run inside a bang
-  Layer{p => x => fork_fwd(~P1, ~P2, ~X, ~Y1, ~Y2, ~S1, ~S2, ~dup, ~la, ~lb, p, x), p => s => dy => g => fork_bwd(~P1, ~P2, ~X, ~Y1, ~Y2, ~S1, ~S2, ~add, ~la, ~lb, p, s, dy, g), op => p => g => st => pair_step(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X, Y1, S1, la) + Layer.count(P2, X, Y2, S2, lb) : U32)}
+  Layer{p => x => fork_fwd(~P1, ~P2, ~X, ~Y1, ~Y2, ~S1, ~S2, ~dup, ~la, ~lb, p, x), p => s => dy => g => fork_bwd(~P1, ~P2, ~X, ~Y1, ~Y2, ~S1, ~S2, ~add, ~la, ~lb, p, s, dy, g), op => p => g => st => pair_step(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X, ~Y1, ~S1, ~P2, ~X, ~Y2, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X, Y1, S1, la) + Layer.count(P2, X, Y2, S2, lb) : U32), u => Two{Layer.init(P1, X, Y1, S1, la), Layer.init(P2, X, Y2, S2, lb)}}
 
 # ---- Both: la on the first of a pair, lb on the second ----
 
@@ -2288,7 +2323,7 @@ def both_fwd(~P1: Type, ~P2: Type, ~X1: Type, ~X2: Type, ~Y1: Type, ~Y2: Type, ~
 
 def Both(~P1: Type, ~P2: Type, ~X1: Type, ~X2: Type, ~Y1: Type, ~Y2: Type, ~S1: Type, ~S2: Type, ~la: Layer<P1, X1, Y1, S1>, ~lb: Layer<P2, X2, Y2, S2>) -> Layer<Two<P1, P2>, Two<X1, X2>, Two<Y1, Y2>, Two<S1, S2>>:
   # bend-lint: disable-next bend-lint-rules/performance/gpu_fit -- zeros are made once per run (Train.new, OptState.new), and pair_zeros already forks not-expected-because: the combinators nest, so a bang here would run inside a bang
-  Layer{p => x => both_fwd(~P1, ~P2, ~X1, ~X2, ~Y1, ~Y2, ~S1, ~S2, ~la, ~lb, p, x), p => s => dy => g => both_bwd(~P1, ~P2, ~X1, ~X2, ~Y1, ~Y2, ~S1, ~S2, ~la, ~lb, p, s, dy, g), op => p => g => st => pair_step(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X1, Y1, S1, la) + Layer.count(P2, X2, Y2, S2, lb) : U32)}
+  Layer{p => x => both_fwd(~P1, ~P2, ~X1, ~X2, ~Y1, ~Y2, ~S1, ~S2, ~la, ~lb, p, x), p => s => dy => g => both_bwd(~P1, ~P2, ~X1, ~X2, ~Y1, ~Y2, ~S1, ~S2, ~la, ~lb, p, s, dy, g), op => p => g => st => pair_step(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb), p => pair_dump(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P1, ~X1, ~Y1, ~S1, ~P2, ~X2, ~Y2, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P1, X1, Y1, S1, la) + Layer.count(P2, X2, Y2, S2, lb) : U32), u => Two{Layer.init(P1, X1, Y1, S1, la), Layer.init(P2, X2, Y2, S2, lb)}}
 
 # ---- Tie: first, mid, last, where first and last share one parameter (tied embeddings: the table is also the output
 # layer's weight). Forward runs the three in order with the same P for first and last; backward runs last, mid, first,
@@ -2341,7 +2376,7 @@ def tie_bwd(~P: Type, ~Q: Type, ~X: Type, ~Y: Type, ~Z: Type, ~W: Type, ~S1: Typ
 # and LinearNB over the same v x d matrix), the middle with its own.
 def Tie(~P: Type, ~Q: Type, ~X: Type, ~Y: Type, ~Z: Type, ~W: Type, ~S1: Type, ~S2: Type, ~S3: Type, ~la: Layer<P, X, Y, S1>, ~lb: Layer<Q, Y, Z, S2>, ~lc: Layer<P, Z, W, S3>) -> Layer<Two<P, Q>, X, W, Three<S1, S2, S3>>:
   # bend-lint: disable-next bend-lint-rules/performance/gpu_fit -- zeros are made once per run (Train.new, OptState.new), and pair_zeros already forks not-expected-because: the combinators nest, so a bang here would run inside a bang
-  Layer{pq => x => tie_fwd(~P, ~Q, ~X, ~Y, ~Z, ~W, ~S1, ~S2, ~S3, ~la, ~lb, ~lc, pq, x), pq => s => dw => g => tie_bwd(~P, ~Q, ~X, ~Y, ~Z, ~W, ~S1, ~S2, ~S3, ~la, ~lb, ~lc, pq, s, dw, g), op => p => g => st => pair_step(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb), p => pair_dump(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P, X, Y, S1, la) + Layer.count(Q, Y, Z, S2, lb) : U32)}
+  Layer{pq => x => tie_fwd(~P, ~Q, ~X, ~Y, ~Z, ~W, ~S1, ~S2, ~S3, ~la, ~lb, ~lc, pq, x), pq => s => dw => g => tie_bwd(~P, ~Q, ~X, ~Y, ~Z, ~W, ~S1, ~S2, ~S3, ~la, ~lb, ~lc, pq, s, dw, g), op => p => g => st => pair_step(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, op, p, g, st), u => pair_zeros(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb), p => pair_dump(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p), p => xs => off => pair_load(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), p => xs => off => pair_store(~P, ~X, ~Y, ~S1, ~Q, ~Y, ~Z, ~S2, ~la, ~lb, p, xs, off), u => (Layer.count(P, X, Y, S1, la) + Layer.count(Q, Y, Z, S2, lb) : U32), u => Two{Layer.init(P, X, Y, S1, la), Layer.init(Q, Y, Z, S2, lb)}}
 
 # ---- Add2 and Mul2: element-wise sum and product of a pair of matrices ----
 
@@ -2351,7 +2386,7 @@ def add2_f(+n: Nat, +c: Nat, x: Two<TA.Mat<n, c>, TA.Mat<n, c>>) -> Fwd<Unit, TA
       Fwd{Unit{}, Mat.sum2(n, c, a, b), Unit{}}
 
 def Add2(+n: Nat, +c: Nat) -> Layer<Unit, Two<TA.Mat<n, c>, TA.Mat<n, c>>, TA.Mat<n, c>, Unit>:
-  Layer{p => x => add2_f(n, c, x), p => s => dy => g => Bwd{p, Mat.dup(n, c, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => add2_f(n, c, x), p => s => dy => g => Bwd{p, Mat.dup(n, c, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 def mul2_f3(-n: Nat, -c: Nat, a2: TA.Mat<n, c>, b2: TA.Mat<n, c>, r: TA.MPair<n, c>) -> Fwd<Unit, TA.Mat<n, c>, Two<TA.Mat<n, c>, TA.Mat<n, c>>>:
   match r:
@@ -2380,7 +2415,7 @@ def mul2_b2(+n: Nat, +c: Nat, s: Two<TA.Mat<n, c>, TA.Mat<n, c>>, d: Two<TA.Mat<
       Bwd{Unit{}, Two{mpair_a(n, c, Ew.zip(~f32_mul, n, c, d1, b)), mpair_a(n, c, Ew.zip(~f32_mul, n, c, d2, a))}, Unit{}}
 
 def Mul2(+n: Nat, +c: Nat) -> Layer<Unit, Two<TA.Mat<n, c>, TA.Mat<n, c>>, TA.Mat<n, c>, Two<TA.Mat<n, c>, TA.Mat<n, c>>>:
-  Layer{p => x => mul2_f(n, c, x), p => s => dy => g => mul2_b2(n, c, s, Mat.dup(n, c, dy)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => mul2_f(n, c, x), p => s => dy => g => mul2_b2(n, c, s, Mat.dup(n, c, dy)), op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # ---- Tile: a per-image row broadcast (BendTorch#19) ----
 # Row i of the b x c input becomes rows i*t .. i*t+t-1 of the (b*t) x c output, and the backward sums each image's t
@@ -2472,7 +2507,7 @@ def tile_bwd(+b: Nat, +t: Nat, +c: Nat, m: TA.Mat<Nat.mul(b, t), c>) -> TA.Mat<b
 
 # b images (rows) of c numbers, each row broadcast over t tokens: Mat<b, c> to Mat<b*t, c>
 def Tile(+b: Nat, +t: Nat, +c: Nat) -> Layer<Unit, TA.Mat<b, c>, TA.Mat<Nat.mul(b, t), c>, Unit>:
-  Layer{p => x => Fwd{p, tile_fwd(b, t, c, x), Unit{}}, p => s => dy => g => Bwd{p, tile_bwd(b, t, c, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => Fwd{p, tile_fwd(b, t, c, x), Unit{}}, p => s => dy => g => Bwd{p, tile_bwd(b, t, c, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # ---- Residual: y = x + f(x), for any layer f from n x c to n x c ----
 
@@ -2561,7 +2596,7 @@ def rope_go(+n: Nat, +w: Nat, +fwd: Bool, +t: Nat, +h: Nat, +half: Nat, +base: F
 
 # n rows (b sequences of t positions), w = h heads of 2*half numbers each
 def RoPE(+n: Nat, +w: Nat, +t: Nat, +h: Nat, +half: Nat, +base: F32, -e: {w == Nat.mul(h, Nat.add(half, half)) : Nat}) -> Layer<Unit, TA.Mat<n, w>, TA.Mat<n, w>, Unit>:
-  Layer{p => x => Fwd{p, rope_go(n, w, True{}, t, h, half, base, x), Unit{}}, p => s => dy => g => Bwd{p, rope_go(n, w, False{}, t, h, half, base, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => Fwd{p, rope_go(n, w, True{}, t, h, half, base, x), Unit{}}, p => s => dy => g => Bwd{p, rope_go(n, w, False{}, t, h, half, base, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # =====================================================================================================
 # 2D rotary positions (BendTorch#18): a head's 2*half_y + 2*half_x numbers split into a y half and an x half, so an
@@ -2689,7 +2724,7 @@ def rope2_go(+n: Nat, +w: Nat, +fwd: Bool, +th: Nat, +tw: Nat, +h: Nat, +hy: Nat
 # n rows (b images of th*tw tokens), w = h heads of 2*half_y + 2*half_x numbers each; RoPE is the tw = 1, half_x = 0 case
 def RoPE2d(+n: Nat, +w: Nat, +th: Nat, +tw: Nat, +h: Nat, +half_y: Nat, +half_x: Nat, +base: F32,
   -e: {w == Nat.mul(h, Nat.add(Nat.mul(half_y, 2n), Nat.mul(half_x, 2n))) : Nat}) -> Layer<Unit, TA.Mat<n, w>, TA.Mat<n, w>, Unit>:
-  Layer{p => x => Fwd{p, rope2_go(n, w, True{}, th, tw, h, half_y, half_x, base, x), Unit{}}, p => s => dy => g => Bwd{p, rope2_go(n, w, False{}, th, tw, h, half_y, half_x, base, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => Fwd{p, rope2_go(n, w, True{}, th, tw, h, half_y, half_x, base, x), Unit{}}, p => s => dy => g => Bwd{p, rope2_go(n, w, False{}, th, tw, h, half_y, half_x, base, dy), g}, op => p => g => st => no_step(Unit, op, p, g, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # =====================================================================================================
 # Causal attention with grouped-query heads: queries n x (h*hd), keys and values n x (kv*hd), h = kv*g; query head
@@ -3527,11 +3562,11 @@ def attn_bwd_full(+n: Nat, +w: Nat, +kvw: Nat, +dm: AttnDims, s: AttnS, dy: TA.M
 # the same layer as Attention with every key visible; Attention itself is untouched, so the causal laws and the bits
 # of every existing model stay as they are
 def FullAttention(+n: Nat, +w: Nat, +kvw: Nat, +b: Nat, +t: Nat, +kv: Nat, +g: Nat, +hd: Nat, +sc: F32, -e1: {n == Nat.mul(b, t) : Nat}, -e2: {w == Nat.mul(Nat.mul(kv, g), hd) : Nat}, -e3: {kvw == Nat.mul(kv, hd) : Nat}) -> Layer<Unit, Two<TA.Mat<n, w>, Two<TA.Mat<n, kvw>, TA.Mat<n, kvw>>>, TA.Mat<n, w>, AttnS>:
-  Layer{p => x => attn_fwd_full(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, x), p => s => dy => g2 => attn_bwd_full(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, s, dy), op => p => g2 => st => no_step(Unit, op, p, g2, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => attn_fwd_full(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, x), p => s => dy => g2 => attn_bwd_full(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, s, dy), op => p => g2 => st => no_step(Unit, op, p, g2, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # the core of attention, after the projections and RoPE; the erased arguments are the shape facts it relies on
 def Attention(+n: Nat, +w: Nat, +kvw: Nat, +b: Nat, +t: Nat, +kv: Nat, +g: Nat, +hd: Nat, +sc: F32, -e1: {n == Nat.mul(b, t) : Nat}, -e2: {w == Nat.mul(Nat.mul(kv, g), hd) : Nat}, -e3: {kvw == Nat.mul(kv, hd) : Nat}) -> Layer<Unit, Two<TA.Mat<n, w>, Two<TA.Mat<n, kvw>, TA.Mat<n, kvw>>>, TA.Mat<n, w>, AttnS>:
-  Layer{p => x => attn_fwd(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, x), p => s => dy => g2 => attn_bwd(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, s, dy), op => p => g2 => st => no_step(Unit, op, p, g2, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0}
+  Layer{p => x => attn_fwd(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, x), p => s => dy => g2 => attn_bwd(n, w, kvw, AttnDims{b, t, kv, g, hd, sc}, s, dy), op => p => g2 => st => no_step(Unit, op, p, g2, st), u => Unit{}, p => PL{p, Nil{}}, p => xs => off => PA{p, xs, off}, p => xs => off => PA{p, xs, off}, u => 0, u => Unit{}}
 
 # =====================================================================================================
 # conv: im2col (one gathered row per output position) and Conv2d (im2col then Linear's three products)
@@ -3668,10 +3703,9 @@ def im2col(+n: Nat, +h: Nat, +w: Nat, +c: Nat, +k: Nat, +p: Nat, +s: Nat, x: TA.
 # needs, and it is not rebuilt.
 #
 # The image's size is written as the kernel plus a surplus: the caller passes `hs`/`ws` with h + 2p = k + hs and
-# w + 2p = k + ws, and the image follows, h = k + hs - 2p (cimg). A window bigger than its image is therefore
-# unwritable: k <= h + 2p holds by construction, and no call site needs a lemma (the UNet's k = 3, s = 2, p = 1 at
-# 64 x 64 writes hs = ws = 63). The one condition left is the padding's, 2p <= k + hs; a caller that breaks it gets a
-# smaller image than it asked for, and its own Mat's size refuses the mismatch.
+# w + 2p = k + ws, and the image follows, h = k + hs - 2p (cimg). The erased guards 2p < k + hs and 2p < k + ws
+# keep both sides positive, so Nat.sub cannot truncate either to 0 cells. The UNet's k = 3, s = 2, p = 1 at 64 x 64
+# writes hs = ws = 63.
 
 # the image's shape from the surplus: h = k + hs - 2p, and the output count, (h + 2p - k)/s + 1, which is hs/s + 1 once
 # the surplus is the padded image's
@@ -3695,7 +3729,12 @@ def conv_b2(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s
     case Bwd{prm, dx, gg}:
       Bwd{prm, col2im(n, cimg(k, hs, p), cimg(k, ws, p), c, k, p, Nat.add(1n, s1), dx), gg}
 
-def Conv2d(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1: Nat, +par: Nat) -> Layer<Lin<ckk(c, k), co>, TA.Mat<Nat.mul(n, chw(k, hs, ws, p)), c>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), co>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k)>>:
+# Conv2d requires 2p < k + hs and 2p < k + ws so that cimg's Nat.sub never truncates a
+# dimension to 0 cells (the hole 2p == k + hs with k=1,hs=0,p=1 gave a 0-cell image).
+# The erased proofs eh/ew are supplied by callers as {==}; tests/bad_conv2d.bend is refused.
+def Conv2d(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1: Nat, +par: Nat,
+  -eh: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(k, hs)) : Bool},
+  -ew: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(k, ws)) : Bool}) -> Layer<Lin<ckk(c, k), co>, TA.Mat<Nat.mul(n, chw(k, hs, ws, p)), c>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), co>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k)>>:
   Layer{
     prm => x => lin_fwd(Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k), co, par, prm, im2col(n, cimg(k, hs, p), cimg(k, ws, p), c, k, p, Nat.add(1n, s1), x)),
     prm => st => dy => gg => conv_b2(n, c, co, k, hs, ws, p, s1, lin_bwd(Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k), co, par, prm, st, dy, gg)),
@@ -3704,7 +3743,8 @@ def Conv2d(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1
     prm => lin_dump(ckk(c, k), co, prm),
     prm => xs => off => lin_load(ckk(c, k), co, prm, xs, off),
     prm => xs => off => lin_store(ckk(c, k), co, prm, xs, off),
-    u => U32.from_nat(Nat.mul(co, Nat.add(1n, ckk(c, k))))}
+    u => U32.from_nat(Nat.mul(co, Nat.add(1n, ckk(c, k)))),
+    u => lin_zeros(ckk(c, k), co)}
 
 # Conv2d without bias: the same im2col and col2im around LinearNB's three pieces. P is the weight
 # alone, so the parameter count drops by co; the forward, backward and optimizer step are
@@ -3714,7 +3754,10 @@ def convnb_b2(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, 
     case Bwd{prm, dx, gg}:
       Bwd{prm, col2im(n, cimg(k, hs, p), cimg(k, ws, p), c, k, p, Nat.add(1n, s1), dx), gg}
 
-def Conv2dNB(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1: Nat, +par: Nat) -> Layer<TA.Mat<co, ckk(c, k)>, TA.Mat<Nat.mul(n, chw(k, hs, ws, p)), c>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), co>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k)>>:
+# The same two guards as Conv2d, for the bias-free form (see tests/bad_conv2d.bend).
+def Conv2dNB(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +s1: Nat, +par: Nat,
+  -eh: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(k, hs)) : Bool},
+  -ew: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(k, ws)) : Bool}) -> Layer<TA.Mat<co, ckk(c, k)>, TA.Mat<Nat.mul(n, chw(k, hs, ws, p)), c>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), co>, TA.Mat<Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k)>>:
   Layer{
     prm => x => lnb_f2(Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k), co,
       TA.Mat.matmul_nt(Nat.mul(n, cohw(k, hs, ws, p, s1)), ckk(c, k), co, par,
@@ -3727,7 +3770,656 @@ def Conv2dNB(+n: Nat, +c: Nat, +co: Nat, +k: Nat, +hs: Nat, +ws: Nat, +p: Nat, +
     prm => Mat.dump(co, ckk(c, k), prm),
     prm => xs => off => Mat.restore(co, ckk(c, k), prm, xs, off),
     prm => xs => off => Mat.store(co, ckk(c, k), prm, xs, off),
-    u => U32.from_nat(Nat.mul(co, ckk(c, k)))}
+    u => U32.from_nat(Nat.mul(co, ckk(c, k))),
+    u => TA.Mat.zeros(co, ckk(c, k))}
+
+# ---- Conv1d ----
+#
+# General 1D convolution with groups, stride, dilation and symmetric zero padding, built the way Conv2d is:
+# im2col1d gathers each group's windows into a patch matrix [g·n·ot, cg·k], the grouped linear step computes
+# forward / backward over P = Lin<cg·k, g·cog> (PyTorch's [C_out, C_in/groups, K] weight layout and [C_out] bias),
+# and col2im1d scatters the patch gradient back into [n·t, g·cg]. Keeping P = Lin<cg·k, g·cog> means lin_step,
+# lin_zeros, lin_dump, lin_load, lin_store, gradient accumulation and checkpoints serve Conv1d unchanged for every
+# group count g >= 1 (g = 1 standard, 1 < g < C grouped, cg = cog = 1 depthwise).
+#
+# Sizes are positive by construction: g = 1 + g1, k = 1 + k1, s = 1 + s1, d = 1 + d1. The effective dilated
+# kernel span is eff_k = 1 + d·k1, and the sequence length follows from the padded surplus ts: t = eff_k + ts - 2p,
+# so a dilated window wider than the padded sequence cannot be written.
+
+def c1eff(+k1: Nat, +d1: Nat) -> Nat:
+  Nat.add(1n, Nat.mul(Nat.add(1n, d1), k1))
+
+def c1len(+k1: Nat, +d1: Nat, +ts: Nat, +p: Nat) -> Nat:
+  Nat.sub(Nat.add(c1eff(k1, d1), ts), Nat.mul(2n, p))
+
+def c1out(+k1: Nat, +d1: Nat, +ts: Nat, +p: Nat, +s1: Nat) -> Nat:
+  ocount(c1len(k1, d1, ts, p), p, c1eff(k1, d1), Nat.add(1n, s1))
+
+def c1ch(+g1: Nat, +cg: Nat) -> Nat:
+  Nat.mul(Nat.add(1n, g1), cg)
+
+def c1k(+cg: Nat, +k1: Nat) -> Nat:
+  Nat.mul(cg, Nat.add(1n, k1))
+
+# Patch slot i in 0..cg·k-1: local channel lc = i / k, kernel tap kt = i mod k.
+def p1_lc(+i: Nat, +k: Nat) -> Nat:
+  Nat.div(i, k)
+
+def p1_kt(+i: Nat, +k: Nat) -> Nat:
+  Nat.mod(i, k)
+
+def p1_ix(+i: Nat, +ox: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat) -> Nat:
+  Nat.sub(Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d)), p)
+
+def p1_ok(+i: Nat, +ox: Nat, +t: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat) -> Bool:
+  Bool.and(Nat.is_le(p, Nat.add(Nat.mul(ox, s), Nat.mul(p1_kt(i, k), d))), Nat.is_lt(p1_ix(i, ox, k, p, s, d), t))
+
+def p1_src(+i: Nat, +gr: Nat, +b: Nat, +ox: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat) -> U32:
+  U32.from_nat(Nat.add(Nat.mul(Nat.add(Nat.mul(b, t), p1_ix(i, ox, k, p, s, d)), Nat.mul(g, cg)), Nat.add(Nat.mul(gr, cg), p1_lc(i, k))))
+
+def gather1d(+left: Nat, +j: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat, +ot: Nat, +cgk: Nat, rc: Array<F32> & F32, +acc: List<&2, F32>) -> GL:
+  match left rc:
+    case 0n Tuple{arr, v}:
+      GL{arr, acc}
+    case 1n Tuple{arr, +v}:
+      GL{arr, Con{v, acc}}
+    case 1n+rest Tuple{arr, +v}:
+      +j2 = Nat.add(j, 1n)
+      +row = Nat.div(j2, cgk)
+      +i = Nat.mod(j2, cgk)
+      +m = Nat.mul(n, ot)
+      +gr = Nat.div(row, m)
+      +pos = Nat.mod(row, m)
+      +b = Nat.div(pos, ot)
+      +ox = Nat.mod(pos, ot)
+      gather1d(rest, j2, n, t, g, cg, k, p, s, d, ot, cgk,
+        p_rc(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)), arr,
+          p1_src(i, gr, b, ox, t, g, cg, k, p, s, d)), Con{v, acc})
+
+def im2col1d_n_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, arr: Array<F32>) -> List<&2, F32>:
+  +k = Nat.add(1n, k1)
+  +d = Nat.add(1n, d1)
+  +cgk = Nat.mul(cg, k)
+  gl_out(gather1d(Nat.mul(Nat.mul(g, Nat.mul(n, ot)), cgk), 0n, n, t, g, cg, k, p, s, d, ot, cgk,
+    p_rc(Bool.and(Nat.is_lt(0n, g), p1_ok(0n, 0n, t, k, p, s, d)), arr, p1_src(0n, 0n, 0n, 0n, t, g, cg, k, p, s, d)), Nil{}))
+
+# Conv1d's ordinary window count, also the subject of the im2col1d_rows law.
+def im2col1d_n(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, arr: Array<F32>) -> List<&2, F32>:
+  im2col1d_n_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, arr)
+
+def im2col1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>:
+  match x:
+    case TA.Mat{arr}:
+      TA.Mat.from_list(Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1)), im2col1d_n_windows(ot, n, t, g, cg, k1, p, s, d1, arr))
+
+def im2col1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, x: TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>) -> TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>:
+  im2col1d_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, x)
+
+def c1_c2_go(+left: Nat, +j: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k: Nat, +p: Nat, +s: Nat, +d: Nat, +ot: Nat, +m: Nat, +cgk: Nat, +total: Nat, dp: Array<F32> & F32, acc: Array<F32>) -> Array<F32>:
+  match left dp:
+    case 0n Tuple{arr, v}:
+      acc
+    case 1n+rest Tuple{dp2, +v}:
+      +row = Nat.div(j, cgk)
+      +i = Nat.mod(j, cgk)
+      +gr = Nat.div(row, m)
+      +pos = Nat.mod(row, m)
+      +b = Nat.div(pos, ot)
+      +ox = Nat.mod(pos, ot)
+      +j2 = Nat.add(j, 1n)
+      c1_c2_go(rest, j2, n, t, g, cg, k, p, s, d, ot, m, cgk, total,
+        Array.get(F32, dp2, U32.from_nat(Nat.mod(j2, total))),
+        add_if(Bool.and(Nat.is_lt(gr, g), p1_ok(i, ox, t, k, p, s, d)),
+          p1_src(i, gr, b, ox, t, g, cg, k, p, s, d), v, acc))
+
+def col2im1d_windows(+ot: Nat, +n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ot)), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+  match dp:
+    case TA.Mat{arr}:
+      +k = Nat.add(1n, k1)
+      +d = Nat.add(1n, d1)
+      +m = Nat.mul(n, ot)
+      +cgk = Nat.mul(cg, k)
+      +total = Nat.mul(Nat.mul(g, m), cgk)
+      +size = Nat.mul(Nat.mul(n, t), Nat.mul(g, cg))
+      TA.Mat{c1_c2_go(total, 0n, n, t, g, cg, k, p, s, d, ot, m, cgk, total,
+        Array.get(F32, arr, 0),
+        Array.new(F32, TA.cap_depth(size), 0.0))}
+
+def col2im1d(+n: Nat, +t: Nat, +g: Nat, +cg: Nat, +k1: Nat, +p: Nat, +s: Nat, +d1: Nat, dp: TA.Mat<Nat.mul(g, Nat.mul(n, ocount(t, p, c1eff(k1, d1), s))), Nat.mul(cg, Nat.add(1n, k1))>) -> TA.Mat<Nat.mul(n, t), Nat.mul(g, cg)>:
+  col2im1d_windows(ocount(t, p, c1eff(k1, d1), s), n, t, g, cg, k1, p, s, d1, dp)
+
+# Grouped linear forward and backward over patches [g·m, cgk], W [g·cog, cgk], b [1, g·cog].
+type C1Dot is Type:
+  C1Dot{a: Array<F32>, b: Array<F32>, acc: F32}
+
+def c1_dot_step(ra: Array<F32> & F32, rb: Array<F32> & F32, +acc: F32) -> C1Dot:
+  match ra rb:
+    case Tuple{a, +va} Tuple{b, +vb}:
+      C1Dot{a, b, (acc + (va * vb : F32) : F32)}
+
+def c1_dot(left: Nat, +ia: U32, +sa: U32, +ib: U32, +sb: U32, r: C1Dot) -> C1Dot:
+  match left r:
+    case 0n st: st
+    case 1n+q C1Dot{a, b, +acc}:
+      c1_dot(q, (ia + sa : U32), sa, (ib + sb : U32), sb,
+        c1_dot_step(Array.get(F32, a, ia), Array.get(F32, b, ib), acc))
+
+type C1F is Type:
+  C1F{p: Array<F32>, w: Array<F32>, b: Array<F32>, o: Array<F32>}
+
+def c1_f_put(+e: U32, rb: Array<F32> & F32, d: C1Dot, o: Array<F32>) -> C1F:
+  match rb d:
+    case Tuple{b, +bv} C1Dot{p, w, +acc}:
+      C1F{p, w, b, Array.set(F32, o, e, (acc + bv : F32))}
+
+def c1_f_loop(left: Nat, +e: U32, +m: U32, +co: U32, +cog: U32, +cgk: Nat, +cgku: U32, st: C1F) -> C1F:
+  match left st:
+    case 0n s: s
+    case 1n+q C1F{p, w, b, o}:
+      +pos = U32.div(e, co)
+      +oc = U32.mod(e, co)
+      +gr = U32.div(oc, cog)
+      +p0 = (((gr * m : U32) + pos : U32) * cgku : U32)
+      +w0 = (oc * cgku : U32)
+      c1_f_loop(q, (e + 1 : U32), m, co, cog, cgk, cgku,
+        c1_f_put(e, Array.get(F32, b, oc), c1_dot(cgk, p0, 1, w0, 1, C1Dot{p, w, 0.0}), o))
+
+def c1_f_fin(-m: Nat, -g: Nat, -cgk: Nat, -cog: Nat, st: C1F) -> Fwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<m, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match st:
+    case C1F{p, w, b, o}:
+      Fwd{Lin{TA.Mat{w}, TA.Mat{b}}, TA.Mat{o}, TA.Mat{p}}
+
+def c1_fwd(+m: Nat, +g: Nat, +cgk: Nat, +cog: Nat, prm: Lin<cgk, Nat.mul(g, cog)>, patches: TA.Mat<Nat.mul(g, m), cgk>) -> Fwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<m, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match prm patches:
+    case Lin{TA.Mat{w}, TA.Mat{b}} TA.Mat{p}:
+      +co = Nat.mul(g, cog)
+      +out_n = Nat.mul(m, co)
+      c1_f_fin(m, g, cgk, cog,
+        c1_f_loop(out_n, 0, U32.from_nat(m), U32.from_nat(co), U32.from_nat(cog), cgk, U32.from_nat(cgk),
+          C1F{p, w, b, Array.new(F32, TA.cap_depth(out_n), 0.0)}))
+
+type C1S3 is Type:
+  C1S3{a: Array<F32>, b: Array<F32>, o: Array<F32>}
+
+def c1_dp_put(+e: U32, d: C1Dot, o: Array<F32>) -> C1S3:
+  match d:
+    case C1Dot{dy, w, +acc}:
+      C1S3{dy, w, Array.set(F32, o, e, acc)}
+
+def c1_dp_loop(left: Nat, +e: U32, +m: U32, +co: U32, +cog: Nat, +cogu: U32, +cgku: U32, st: C1S3) -> C1S3:
+  match left st:
+    case 0n s: s
+    case 1n+q C1S3{dy, w, o}:
+      +row = U32.div(e, cgku)
+      +i = U32.mod(e, cgku)
+      +gr = U32.div(row, m)
+      +pos = U32.mod(row, m)
+      +dy0 = ((pos * co : U32) + (gr * cogu : U32) : U32)
+      +w0 = (((gr * cogu : U32) * cgku : U32) + i : U32)
+      c1_dp_loop(q, (e + 1 : U32), m, co, cog, cogu, cgku,
+        c1_dp_put(e, c1_dot(cog, dy0, 1, w0, cgku, C1Dot{dy, w, 0.0}), o))
+
+def c1_dw_put(+e: U32, rg: Array<F32> & F32, d: C1Dot) -> C1S3:
+  match rg d:
+    case Tuple{gw, +old} C1Dot{dy, p, +acc}:
+      C1S3{dy, p, Array.set(F32, gw, e, (old + acc : F32))}
+
+def c1_dw_loop(left: Nat, +e: U32, +m: Nat, +mu: U32, +co: U32, +cog: U32, +cgku: U32, st: C1S3) -> C1S3:
+  match left st:
+    case 0n s: s
+    case 1n+q C1S3{dy, p, gw}:
+      +oc = U32.div(e, cgku)
+      +i = U32.mod(e, cgku)
+      +gr = U32.div(oc, cog)
+      +p0 = (((gr * mu : U32) * cgku : U32) + i : U32)
+      c1_dw_loop(q, (e + 1 : U32), m, mu, co, cog, cgku,
+        c1_dw_put(e, Array.get(F32, gw, e), c1_dot(m, oc, co, p0, cgku, C1Dot{dy, p, 0.0})))
+
+type C1Col is Type:
+  C1Col{dy: Array<F32>, acc: F32}
+
+def c1_col_step(r: Array<F32> & F32, +acc: F32) -> C1Col:
+  match r:
+    case Tuple{dy, +v}: C1Col{dy, (acc + v : F32)}
+
+def c1_col_sum(left: Nat, +idx: U32, +step: U32, st: C1Col) -> C1Col:
+  match left st:
+    case 0n s: s
+    case 1n+q C1Col{dy, +acc}:
+      c1_col_sum(q, (idx + step : U32), step, c1_col_step(Array.get(F32, dy, idx), acc))
+
+type C1B is Type:
+  C1B{dy: Array<F32>, gb: Array<F32>}
+
+def c1_db_put(+oc: U32, rg: Array<F32> & F32, c: C1Col) -> C1B:
+  match rg c:
+    case Tuple{gb, +old} C1Col{dy, +acc}:
+      C1B{dy, Array.set(F32, gb, oc, (old + acc : F32))}
+
+def c1_db_loop(left: Nat, +oc: U32, +m: Nat, +co: U32, st: C1B) -> C1B:
+  match left st:
+    case 0n s: s
+    case 1n+q C1B{dy, gb}:
+      c1_db_loop(q, (oc + 1 : U32), m, co,
+        c1_db_put(oc, Array.get(F32, gb, oc), c1_col_sum(m, oc, co, C1Col{dy, 0.0})))
+
+def c1_b4(-m: Nat, -g: Nat, -cgk: Nat, -cog: Nat, w: Array<F32>, b: Array<F32>, dp: Array<F32>, gw: Array<F32>, r: C1B) -> Bwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match r:
+    case C1B{dy, gb}:
+      Bwd{Lin{TA.Mat{w}, TA.Mat{b}}, TA.Mat{dp}, Lin{TA.Mat{gw}, TA.Mat{gb}}}
+
+def c1_b3(+m: Nat, +g: Nat, -cgk: Nat, +cog: Nat, w: Array<F32>, b: Array<F32>, dp: Array<F32>, gb: Array<F32>, r: C1S3) -> Bwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match r:
+    case C1S3{dy, p, gw}:
+      +co = Nat.mul(g, cog)
+      c1_b4(m, g, cgk, cog, w, b, dp, gw, c1_db_loop(co, 0, m, U32.from_nat(co), C1B{dy, gb}))
+
+def c1_b2(+m: Nat, +g: Nat, +cgk: Nat, +cog: Nat, b: Array<F32>, p: Array<F32>, gw: Array<F32>, gb: Array<F32>, r: C1S3) -> Bwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match r:
+    case C1S3{dy, w, dp}:
+      +co = Nat.mul(g, cog)
+      c1_b3(m, g, cgk, cog, w, b, dp, gb,
+        c1_dw_loop(Nat.mul(co, cgk), 0, m, U32.from_nat(m), U32.from_nat(co), U32.from_nat(cog), U32.from_nat(cgk), C1S3{dy, p, gw}))
+
+def c1_bwd(+m: Nat, +g: Nat, +cgk: Nat, +cog: Nat, prm: Lin<cgk, Nat.mul(g, cog)>, patches: TA.Mat<Nat.mul(g, m), cgk>, dy: TA.Mat<m, Nat.mul(g, cog)>, gg: Lin<cgk, Nat.mul(g, cog)>) -> Bwd<Lin<cgk, Nat.mul(g, cog)>, TA.Mat<Nat.mul(g, m), cgk>>:
+  match prm patches dy gg:
+    case Lin{TA.Mat{w}, TA.Mat{b}} TA.Mat{p} TA.Mat{dya} Lin{TA.Mat{gw}, TA.Mat{gb}}:
+      +co = Nat.mul(g, cog)
+      +dp_n = Nat.mul(Nat.mul(g, m), cgk)
+      c1_b2(m, g, cgk, cog, b, p, gw, gb,
+        c1_dp_loop(dp_n, 0, U32.from_nat(m), U32.from_nat(co), cog, U32.from_nat(cog), U32.from_nat(cgk),
+          C1S3{dya, w, Array.new(F32, TA.cap_depth(dp_n), 0.0)}))
+
+def conv1d_b2(+n: Nat, +g1: Nat, +cg: Nat, +cog: Nat, +k1: Nat, +ts: Nat, +p: Nat, +s1: Nat, +d1: Nat, b: Bwd<Lin<c1k(cg, k1), c1ch(g1, cog)>, TA.Mat<Nat.mul(Nat.add(1n, g1), Nat.mul(n, c1out(k1, d1, ts, p, s1))), c1k(cg, k1)>>) -> Bwd<Lin<c1k(cg, k1), c1ch(g1, cog)>, TA.Mat<Nat.mul(n, c1len(k1, d1, ts, p)), c1ch(g1, cg)>>:
+  match b:
+    case Bwd{prm, dx, gg}:
+      Bwd{prm, col2im1d(n, c1len(k1, d1, ts, p), Nat.add(1n, g1), cg, k1, p, Nat.add(1n, s1), d1, dx), gg}
+
+# Conv1d(n, g1, cg, cog, k1, ts, p, s1, d1, par, -e): g=1+g1, k=1+k1, s=1+s1, d=1+d1, eff_k=1+d*k1, t=eff_k+ts-2p.
+# The compile-time proof e requires 2p < eff_k + ts so t >= 1 and Nat.sub never truncates (tests/bad_conv1d.bend).
+def Conv1d(+n: Nat, +g1: Nat, +cg: Nat, +cog: Nat, +k1: Nat, +ts: Nat, +p: Nat, +s1: Nat, +d1: Nat, +par: Nat,
+  -e: {True{} == Nat.is_lt(Nat.mul(2n, p), Nat.add(c1eff(k1, d1), ts)) : Bool}) -> Layer<Lin<c1k(cg, k1), c1ch(g1, cog)>, TA.Mat<Nat.mul(n, c1len(k1, d1, ts, p)), c1ch(g1, cg)>, TA.Mat<Nat.mul(n, c1out(k1, d1, ts, p, s1)), c1ch(g1, cog)>, TA.Mat<Nat.mul(Nat.add(1n, g1), Nat.mul(n, c1out(k1, d1, ts, p, s1))), c1k(cg, k1)>>:
+  Layer{
+    prm => x => c1_fwd(Nat.mul(n, c1out(k1, d1, ts, p, s1)), Nat.add(1n, g1), c1k(cg, k1), cog, prm,
+      im2col1d(n, c1len(k1, d1, ts, p), Nat.add(1n, g1), cg, k1, p, Nat.add(1n, s1), d1, x)),
+    prm => st => dy => gg => conv1d_b2(n, g1, cg, cog, k1, ts, p, s1, d1,
+      c1_bwd(Nat.mul(n, c1out(k1, d1, ts, p, s1)), Nat.add(1n, g1), c1k(cg, k1), cog, prm, st, dy, gg)),
+    op => prm => gg => st => lin_step(c1k(cg, k1), c1ch(g1, cog), op, prm, gg, st),
+    u => lin_zeros(c1k(cg, k1), c1ch(g1, cog)),
+    prm => lin_dump(c1k(cg, k1), c1ch(g1, cog), prm),
+    prm => xs => off => lin_load(c1k(cg, k1), c1ch(g1, cog), prm, xs, off),
+    prm => xs => off => lin_store(c1k(cg, k1), c1ch(g1, cog), prm, xs, off),
+    u => U32.from_nat(Nat.mul(c1ch(g1, cog), Nat.add(1n, c1k(cg, k1)))),
+    u => lin_zeros(c1k(cg, k1), c1ch(g1, cog))}
+
+# ---- ConvTranspose1d ----
+# Scatter x[b, i, ci] * w[ci, co within group, tap] to time i*s - p + tap*d.
+# output_padding changes the right bound of that scatter, never its origin or its window count.
+def ct1span(+t1: Nat, +k1: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Nat:
+  Nat.add(Nat.add(Nat.mul(t1, Nat.add(1n, s1)), c1eff(k1, d1)), op)
+
+def ct1out(+t1: Nat, +k1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Nat:
+  Nat.sub(ct1span(t1, k1, s1, d1, op), Nat.mul(2n, p))
+
+def ct1dims(+n: Nat, +cig: Nat, +cog: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Bool:
+  Bool.and(Nat.is_lt(0n, n), Bool.and(Bool.and(Nat.is_lt(0n, cig), Nat.is_lt(0n, cog)),
+    Bool.or(Nat.is_le(op, s1), Nat.is_le(op, d1))))
+
+def ct1valid(+n: Nat, +cig: Nat, +cog: Nat, +t1: Nat, +k1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat) -> Bool:
+  Bool.and(Nat.is_lt(Nat.mul(2n, p), ct1span(t1, k1, s1, d1, op)), ct1dims(n, cig, cog, s1, d1, op))
+
+# The no-bias layer owns just W and saves just X. With bias, Seq.at adds an output-channel row;
+# together the two matrices serialize as PyTorch's weight followed by its bias, with no dummy cells.
+def CT1NB(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat) -> Type:
+  Layer<TA.Mat<ci, cok>, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<m, ci>>
+
+def CT1(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat) -> Type:
+  Layer<Two<TA.Mat<ci, cok>, TA.Mat<1n, co>>, TA.Mat<m, ci>, TA.Mat<rows, co>, Two<TA.Mat<m, ci>, Unit>>
+
+def ct1_bias_f(-r: Nat, -c: Nat, z: TA.MBias<r, c>) -> Fwd<TA.Mat<1n, c>, TA.Mat<r, c>, Unit>:
+  match z:
+    case TA.MBias{y, b}: Fwd{b, y, Unit{}}
+
+def ct1_bias_b(-r: Nat, -c: Nat, b: TA.Mat<1n, c>, z: TA.MColSum<r, c>) -> Bwd<TA.Mat<1n, c>, TA.Mat<r, c>>:
+  match z:
+    case TA.MColSum{dy, db}: Bwd{b, dy, db}
+
+# Common parameter plumbing on both lanes: one trainable matrix with the normal checkpoint and optimizer protocol.
+def ct1_matrix(+r: Nat, +c: Nat, -X: Type, -Y: Type, -S: Type,
+  f: TA.Mat<r, c> -> X -> Fwd<TA.Mat<r, c>, Y, S>, b: TA.Mat<r, c> -> S -> Y -> TA.Mat<r, c> -> Bwd<TA.Mat<r, c>, X>,
+  step: Opt -> TA.Mat<r, c> -> TA.Mat<r, c> -> OptState<TA.Mat<r, c>> -> Step<TA.Mat<r, c>>) -> Layer<TA.Mat<r, c>, X, Y, S>:
+  Layer{f, b, step, u => TA.Mat.zeros(r, c), w => Mat.dump(r, c, w), w => a => off => Mat.restore(r, c, w, a, off),
+    w => a => off => Mat.store(r, c, w, a, off), u => U32.from_nat(Nat.mul(r, c)), u => TA.Mat.zeros(r, c)}
+
+def ct1_with_bias(+m: Nat, +rows: Nat, +ci: Nat, +co: Nat, +cok: Nat, nb: CT1NB(m, rows, ci, co, cok),
+  step: Opt -> TA.Mat<1n, co> -> TA.Mat<1n, co> -> OptState<TA.Mat<1n, co>> -> Step<TA.Mat<1n, co>>) -> CT1(m, rows, ci, co, cok):
+  Seq.at(TA.Mat<ci, cok>, TA.Mat<1n, co>, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<rows, co>, TA.Mat<m, ci>, Unit, nb,
+    ct1_matrix(1n, co, TA.Mat<rows, co>, TA.Mat<rows, co>, Unit,
+      b => x => ct1_bias_f(rows, co, TA.Mat.add_row(rows, co, x, b)),
+      b => st => dy => db => ct1_bias_b(rows, co, b, TA.Mat.col_sums_acc(rows, co, dy, db)), step))
+
+# Conv1d's dP product expands each input position into a patch. Fold those patches to get y.
+def ct1_fold(-m: Nat, -ci: Nat, -cok: Nat, -pr: Nat, -rows: Nat, -co: Nat,
+  fold: TA.Mat<pr, cok> -> TA.Mat<rows, co>, z: C1S3) -> Fwd<TA.Mat<ci, cok>, TA.Mat<rows, co>, TA.Mat<m, ci>>:
+  match z:
+    case C1S3{x, w, patches}: Fwd{TA.Mat{w}, fold(TA.Mat{patches}), TA.Mat{x}}
+
+def ct1_expand(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, w: TA.Mat<Nat.mul(g, cig), cok>) -> C1S3:
+  match x w:
+    case TA.Mat{xa} TA.Mat{wa}:
+      +total = Nat.mul(Nat.mul(g, m), cok)
+      c1_dp_loop(total, 0, U32.from_nat(m), U32.from_nat(Nat.mul(g, cig)), cig, U32.from_nat(cig), U32.from_nat(cok),
+        C1S3{xa, wa, Array.new(F32, TA.cap_depth(total), 0.0)})
+
+# Backward gathers dY once. The ordinary grouped convolution (zero contraction bias) gives dX;
+# its returned patches and the saved X give dW, added to the caller's gradient matrix.
+def ct1_dw_fin(-m: Nat, -ci: Nat, -cok: Nat, w: TA.Mat<ci, cok>, dx: TA.Mat<m, ci>, z: C1S3) -> Bwd<TA.Mat<ci, cok>, TA.Mat<m, ci>>:
+  match z:
+    case C1S3{x, patches, dw}: Bwd{w, dx, TA.Mat{dw}}
+
+def ct1_dw(+m: Nat, +g: Nat, +cig: Nat, +cok: Nat, x: TA.Mat<m, Nat.mul(g, cig)>, dw: TA.Mat<Nat.mul(g, cig), cok>,
+  z: Fwd<Lin<cok, Nat.mul(g, cig)>, TA.Mat<m, Nat.mul(g, cig)>, TA.Mat<Nat.mul(g, m), cok>>) -> Bwd<TA.Mat<Nat.mul(g, cig), cok>, TA.Mat<m, Nat.mul(g, cig)>>:
+  match x dw z:
+    case TA.Mat{xa} TA.Mat{gw} Fwd{Lin{w, zero}, dx, TA.Mat{patches}}:
+      +ci = Nat.mul(g, cig)
+      ct1_dw_fin(m, ci, cok, w, dx, c1_dw_loop(Nat.mul(ci, cok), 0, m, U32.from_nat(m), U32.from_nat(ci),
+        U32.from_nat(cig), U32.from_nat(cok), C1S3{xa, patches, gw}))
+
+def ConvTranspose1dNB(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> CT1NB(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), c1ch(g1, cog), c1k(cog, k1)):
+  +g = Nat.add(1n, g1)
+  +t = Nat.add(1n, t1)
+  +m = Nat.mul(n, t)
+  +ot = ct1out(t1, k1, p, s1, d1, op)
+  +rows = Nat.mul(n, ot)
+  +ci = c1ch(g1, cig)
+  +co = c1ch(g1, cog)
+  +cok = c1k(cog, k1)
+  +s = Nat.add(1n, s1)
+  ct1_matrix(ci, cok, TA.Mat<m, ci>, TA.Mat<rows, co>, TA.Mat<m, ci>,
+    w => x => ct1_fold(m, ci, cok, Nat.mul(g, m), rows, co,
+      patches => col2im1d_windows(t, n, ot, g, cog, k1, p, s, d1, patches), ct1_expand(m, g, cig, cok, x, w)),
+    w => x => dy => dw => ct1_dw(m, g, cig, cok, x, dw, c1_fwd(m, g, cok, cig, Lin{w, TA.Mat.zeros(1n, ci)},
+      im2col1d_windows(t, n, ot, g, cog, k1, p, s, d1, dy))),
+    opt => w => dw => st => mat_step(ci, cok, opt, w, dw, st))
+
+def ConvTranspose1d(+n: Nat, +g1: Nat, +cig: Nat, +cog: Nat, +k1: Nat, +t1: Nat, +p: Nat, +s1: Nat, +d1: Nat, +op: Nat,
+  -e: {True{} == ct1valid(n, cig, cog, t1, k1, p, s1, d1, op) : Bool}) -> CT1(
+    Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), c1ch(g1, cog), c1k(cog, k1)):
+  +co = c1ch(g1, cog)
+  ct1_with_bias(Nat.mul(n, Nat.add(1n, t1)), Nat.mul(n, ct1out(t1, k1, p, s1, d1, op)), c1ch(g1, cig), co, c1k(cog, k1),
+    ConvTranspose1dNB(n, g1, cig, cog, k1, t1, p, s1, d1, op, e), opt => b => db => st => mat_step(1n, co, opt, b, db, st))
+
+# ---- MaxPool2d ----
+#
+# The layer takes its sizes as Conv2d does: the image as the kernel plus a surplus (h = k + hs, w = k + ws) and the
+# stride minus one (s = 1 + s1), so a kernel larger than its image and a stride of 0 cannot be written as a call. The
+# defs under it (mp_oh .. mp_bwd) take h, w and the stride themselves.
+#
+# The state is the input itself: the backward recomputes each window's arg-max from it with the
+# same scan, so no index is stored and ties follow the same first-in-row-major rule both ways.
+# t (0 .. n*ohw*c-1) is one output cell: (image, oy, ox, channel), output row-major.
+
+def mp_oh(+h: Nat, +k: Nat, +s: Nat) -> Nat:
+  Nat.add(Nat.div(Nat.sub(h, k), s), 1n)
+
+def mp_ow(+w: Nat, +k: Nat, +s: Nat) -> Nat:
+  Nat.add(Nat.div(Nat.sub(w, k), s), 1n)
+
+def mp_ohw(+h: Nat, +w: Nat, +k: Nat, +s: Nat) -> Nat:
+  Nat.mul(mp_oh(h, k, s), mp_ow(w, k, s))
+
+def mp_cell(+c: Nat, +t: Nat) -> Nat:
+  Nat.div(t, c)
+
+def mp_ch(+c: Nat, +t: Nat) -> Nat:
+  Nat.mod(t, c)
+
+def mp_o(+ohw: Nat, +cell: Nat) -> Nat:
+  Nat.mod(cell, ohw)
+
+def mp_image(+ohw: Nat, +cell: Nat) -> Nat:
+  Nat.div(cell, ohw)
+
+def mp_oy(+ow: Nat, +o: Nat) -> Nat:
+  Nat.div(o, ow)
+
+def mp_ox(+ow: Nat, +o: Nat) -> Nat:
+  Nat.mod(o, ow)
+
+def mp_row(+c: Nat, +ohw: Nat, +ow: Nat, +s1: Nat, +t: Nat) -> Nat:
+  Nat.mul(mp_oy(ow, mp_o(ohw, mp_cell(c, t))), s1)
+
+def mp_col(+c: Nat, +ohw: Nat, +ow: Nat, +s1: Nat, +t: Nat) -> Nat:
+  Nat.mul(mp_ox(ow, mp_o(ohw, mp_cell(c, t))), s1)
+
+def mp_base(+c: Nat, +h: Nat, +w: Nat, +ohw: Nat, +t: Nat) -> Nat:
+  +cell = mp_cell(c, t)
+  +image = mp_image(ohw, cell)
+  Nat.add(Nat.mul(Nat.mul(Nat.mul(image, h), w), c), mp_ch(c, t))
+
+# the flat cell of (image, channel, row, col): the forward's window entry
+def mp_flat(+c: Nat, +h: Nat, +w: Nat, +ch: Nat, +image: Nat, +row: Nat, +col: Nat) -> Nat:
+  Nat.add(Nat.mul(Nat.add(Nat.mul(image, Nat.mul(h, w)), Nat.add(Nat.mul(row, w), col)), c), ch)
+
+def mp_first(+c: Nat, +h: Nat, +w: Nat, +ohw: Nat, +ow: Nat, +k: Nat, +s1: Nat, +t: Nat) -> Nat:
+  mp_flat(c, h, w, mp_ch(c, t), mp_image(ohw, mp_cell(c, t)),
+    mp_row(c, ohw, ow, s1, t), mp_col(c, ohw, ow, s1, t))
+
+type MPM is Type:
+  MPM{d: Array<F32>, v: F32, i: Nat}
+
+# the window's maximum and the plane index (row*w + col) of the first cell that reached it
+def mp_win(+left: Nat, +row: Nat, +col: Nat, +w: Nat, +k: Nat, +base: Nat, +c: Nat,
+    +ky: Nat, +kx: Nat, +first: Bool, +best: F32, +bi: Nat,
+    r: Array<F32> & F32) -> MPM:
+  match left r:
+    case 0n Tuple{d, v}:
+      MPM{d, best, bi}
+    case 1n Tuple{d, +v}:
+      +idx = Nat.add(Nat.mul(Nat.add(row, ky), w), Nat.add(col, kx))
+      +gt = Bool.or(first, F32.is_gt(v, best))
+      MPM{d, Bool.pick(F32, gt, v, best), Bool.pick(Nat, gt, idx, bi)}
+    case 1n+q Tuple{d, +v}:
+      +idx = Nat.add(Nat.mul(Nat.add(row, ky), w), Nat.add(col, kx))
+      +gt = Bool.or(first, F32.is_gt(v, best))
+      +nb = Bool.pick(F32, gt, v, best)
+      +ni = Bool.pick(Nat, gt, idx, bi)
+      +kx2 = Nat.add(kx, 1n)
+      +wrap = Nat.is_eq(kx2, k)
+      +ky2 = Bool.pick(Nat, wrap, Nat.add(ky, 1n), ky)
+      +kx3 = Bool.pick(Nat, wrap, 0n, kx2)
+      +nidx = Nat.add(Nat.mul(Nat.add(row, ky2), w), Nat.add(col, kx3))
+      mp_win(q, row, col, w, k, base, c, ky2, kx3, False{}, nb, ni,
+        Array.get(F32, d, U32.from_nat(Nat.add(base, Nat.mul(nidx, c)))))
+
+type MPF is Type:
+  MPF{d: Array<F32>, ys: List<&2, F32>}
+
+# the loop carries the scan's result in `m`, so the computed MPM is matched as a parameter
+def mp_f_go(+fuel: Nat, +left: Nat, +t: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
+    +ohw: Nat, +ow: Nat, first: Bool, m: MPM, +ys: List<&2, F32>) -> MPF:
+  match fuel:
+    case 0n:
+      match m:
+        case MPM{d, v, i}:
+          MPF{d, ys}
+    case 1n+f:
+      match left:
+        case 0n:
+          match m:
+            case MPM{d, v, i}:
+              MPF{d, ys}
+        case 1n:
+          match first:
+            case True{}:
+              match m:
+                case MPM{d, v, i}:
+                  +row = mp_row(c, ohw, ow, s1, t)
+                  +col = mp_col(c, ohw, ow, s1, t)
+                  +base = mp_base(c, h, w, ohw, t)
+                  mp_f_go(f, 1n, t, c, h, w, k, s1, ohw, ow, False{},
+                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
+                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))), ys)
+            case False{}:
+              match m:
+                case MPM{d2, best, plane}:
+                  MPF{d2, Con{best, ys}}
+        case 2n+q:
+          match first:
+            case True{}:
+              match m:
+                case MPM{d, v, i}:
+                  +row = mp_row(c, ohw, ow, s1, t)
+                  +col = mp_col(c, ohw, ow, s1, t)
+                  +base = mp_base(c, h, w, ohw, t)
+                  mp_f_go(f, 2n+q, t, c, h, w, k, s1, ohw, ow, False{},
+                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
+                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))), ys)
+            case False{}:
+              match m:
+                case MPM{d2, best, plane}:
+                  +t2 = Nat.add(t, 1n)
+                  +row2 = mp_row(c, ohw, ow, s1, t2)
+                  +col2 = mp_col(c, ohw, ow, s1, t2)
+                  +base2 = mp_base(c, h, w, ohw, t2)
+                  mp_f_go(f, 1n+q, t2, c, h, w, k, s1, ohw, ow, False{},
+                    mp_win(Nat.mul(k, k), row2, col2, w, k, base2, c, 0n, 0n, True{}, 0.0, 0n,
+                      Array.get(F32, d2, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t2)))),
+                    Con{best, ys})
+
+def mp_fwd_done(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +ohw: Nat, m: MPF) -> Fwd<Unit, TA.Mat<Nat.mul(n, ohw), c>, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
+  match m:
+    case MPF{dx, ys}:
+      Fwd{Unit{}, TA.Mat.from_list(Nat.mul(n, ohw), c, List.reverse(&2, F32, ys)), TA.Mat{dx}}
+
+def mp_fwd(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
+    x: TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>) -> Fwd<Unit, TA.Mat<Nat.mul(n, mp_ohw(h, w, k, s1)), c>, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
+  match x:
+    case TA.Mat{d}:
+      +ohw = mp_ohw(h, w, k, s1)
+      +ow = mp_ow(w, k, s1)
+      mp_fwd_done(n, c, h, w, ohw,
+        mp_f_go(Nat.add(Nat.mul(Nat.mul(Nat.mul(n, ohw), c), 2n), 1n),
+          Nat.mul(Nat.mul(n, ohw), c), 0n, c, h, w, k, s1, ohw, ow, True{},
+          MPM{d, 0.0, 0n}, Nil{}))
+
+def mp_add(r: Array<F32> & F32, +i: U32, +v: F32) -> Array<F32>:
+  match r:
+    case Tuple{a, +old}:
+      Array.set(F32, a, i, (old + v : F32))
+
+type MPB is Type:
+  MPB{dx: Array<F32>, dy: Array<F32>}
+
+def dy_of(r: Array<F32> & F32) -> Array<F32>:
+  match r:
+    case Tuple{a, v}:
+      a
+
+def dv_of(r: Array<F32> & F32) -> F32:
+  match r:
+    case Tuple{a, +v}:
+      v
+
+def dx_of(r: Array<F32> & F32) -> Array<F32>:
+  match r:
+    case Tuple{a, v}:
+      a
+
+def mp_b_go(+fuel: Nat, +left: Nat, +t: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
+    +ohw: Nat, +ow: Nat, first: Bool, m: MPM, ry: Array<F32> & F32, dxa: Array<F32>) -> MPB:
+  match fuel:
+    case 0n:
+      match m:
+        case MPM{d, v, i}:
+          MPB{d, dy_of(ry)}
+    case 1n+f:
+      match left:
+        case 0n:
+          match m:
+            case MPM{d, v, i}:
+              MPB{d, dy_of(ry)}
+        case 1n:
+          match first:
+            case True{}:
+              match m:
+                case MPM{d, v, i}:
+                  +row = mp_row(c, ohw, ow, s1, t)
+                  +col = mp_col(c, ohw, ow, s1, t)
+                  +base = mp_base(c, h, w, ohw, t)
+                  mp_b_go(f, 1n, t, c, h, w, k, s1, ohw, ow, False{},
+                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
+                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))),
+                    ry, dxa)
+            case False{}:
+              match m:
+                case MPM{d2, best, plane}:
+                  match ry:
+                    case Tuple{dyd, +wv}:
+                      +base = mp_base(c, h, w, ohw, t)
+                      +flat = Nat.add(base, Nat.mul(plane, c))
+                      MPB{mp_add(Array.get(F32, dxa, U32.from_nat(flat)), U32.from_nat(flat), wv), dyd}
+        case 2n+q:
+          match first:
+            case True{}:
+              match m:
+                case MPM{d, v, i}:
+                  +row = mp_row(c, ohw, ow, s1, t)
+                  +col = mp_col(c, ohw, ow, s1, t)
+                  +base = mp_base(c, h, w, ohw, t)
+                  mp_b_go(f, 2n+q, t, c, h, w, k, s1, ohw, ow, False{},
+                    mp_win(Nat.mul(k, k), row, col, w, k, base, c, 0n, 0n, True{}, 0.0, 0n,
+                      Array.get(F32, d, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t)))),
+                    ry, dxa)
+            case False{}:
+              match m:
+                case MPM{d2, best, plane}:
+                  match ry:
+                    case Tuple{dyd, +wv}:
+                      +base = mp_base(c, h, w, ohw, t)
+                      +flat = Nat.add(base, Nat.mul(plane, c))
+                      dx3 = mp_add(Array.get(F32, dxa, U32.from_nat(flat)), U32.from_nat(flat), wv)
+                      +t2 = Nat.add(t, 1n)
+                      +row2 = mp_row(c, ohw, ow, s1, t2)
+                      +col2 = mp_col(c, ohw, ow, s1, t2)
+                      +base2 = mp_base(c, h, w, ohw, t2)
+                      mp_b_go(f, 1n+q, t2, c, h, w, k, s1, ohw, ow, False{},
+                        mp_win(Nat.mul(k, k), row2, col2, w, k, base2, c, 0n, 0n, True{}, 0.0, 0n,
+                          Array.get(F32, d2, U32.from_nat(mp_first(c, h, w, ohw, ow, k, s1, t2)))),
+                        Array.get(F32, dyd, U32.from_nat(t2)), dx3)
+
+def mp_bwd_done(+n: Nat, +c: Nat, +h: Nat, +w: Nat, m: MPB) -> Bwd<Unit, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
+  match m:
+    case MPB{dx, dy}:
+      Bwd{Unit{}, TA.Mat{dx}, Unit{}}
+
+def mp_bwd(+n: Nat, +c: Nat, +h: Nat, +w: Nat, +k: Nat, +s1: Nat,
+    s: TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>,
+    dy: TA.Mat<Nat.mul(n, mp_ohw(h, w, k, s1)), c>) -> Bwd<Unit, TA.Mat<Nat.mul(n, Nat.mul(h, w)), c>>:
+  match s dy:
+    case TA.Mat{sx} TA.Mat{dyd}:
+      +ohw = mp_ohw(h, w, k, s1)
+      +ow = mp_ow(w, k, s1)
+      +size = Nat.mul(Nat.mul(n, Nat.mul(h, w)), c)
+      mp_bwd_done(n, c, h, w,
+        mp_b_go(Nat.add(Nat.mul(Nat.mul(Nat.mul(n, ohw), c), 2n), 1n),
+          Nat.mul(Nat.mul(n, ohw), c), 0n, c, h, w, k, s1, ohw, ow, True{},
+          MPM{sx, 0.0, 0n}, Array.get(F32, dyd, U32.from_nat(0n)),
+          Array.new(F32, TA.cap_depth(size), 0.0)))
+
+def MaxPool2d(+n: Nat, +c: Nat, +hs: Nat, +ws: Nat, +k: Nat, +s1: Nat) -> Layer<Unit, TA.Mat<Nat.mul(n, Nat.mul(Nat.add(k, hs), Nat.add(k, ws))), c>, TA.Mat<Nat.mul(n, mp_ohw(Nat.add(k, hs), Nat.add(k, ws), k, Nat.add(1n, s1))), c>, TA.Mat<Nat.mul(n, Nat.mul(Nat.add(k, hs), Nat.add(k, ws))), c>>:
+  Layer{
+    u => x => mp_fwd(n, c, Nat.add(k, hs), Nat.add(k, ws), k, Nat.add(1n, s1), x),
+    u => s => dy => g => mp_bwd(n, c, Nat.add(k, hs), Nat.add(k, ws), k, Nat.add(1n, s1), s, dy),
+    op => p => g => st => no_step(Unit, op, p, g, st),
+    u => Unit{},
+    p => PL{Unit{}, Nil{}},
+    p => xs => off => PA{Unit{}, xs, off},
+    p => xs => off => PA{Unit{}, xs, off},
+    u => 0,
+    u => Unit{}}
 
 def hit(b: Bool) -> F32:
   match b:

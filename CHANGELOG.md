@@ -5,6 +5,145 @@ the packages are or in how they are used, MINOR for a new capability, PATCH for 
 four BendHub packages (`bendtorch`, `bendtorch-fast`, `bendtorch-gpu`, `bendtorch-load`) carry the release's number
 with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurement by measurement, is `NOTES.md`.
 
+## 3.0.0 (2026-12-19)
+
+A major release, because two changes break how the package is used: `Layer` gains a ninth field, `init` (#50), and
+`Conv2d` and `Conv2dNB` take two erased proofs that their image sides stay positive (#46). The rest is new layers and
+compositions, most of them for a text-to-speech model (#43): `Conv1d`, `ConvTranspose1d`, `MaxPool2d`, `Rewire`,
+InstanceNorm and AdaIN. Fourteen new laws, 58 in all. Every output of 2.1.0 is the same (`bench/bits.txt`).
+
+- **Checks on Bend 2.0.40**: laws, check, bits, corpus, gpu, smol, smol-gpu, bits-smol, reader, check-js, mutate-smol
+  and mutate (233 mutants: 230 caught, 3 surviving by design), the four packages built and tested at 3.0.0.0.
+- **Moving from 2.1.0**: the import lines, `2.1.0.0` to `3.0.0.0` in all four packages; a program that builds
+  `Layer{...}` itself adds the `init` field, and a `Conv2d` or `Conv2dNB` call adds `{==}, {==}` (both below).
+  Checkpoints read as before.
+
+### New
+
+- **An initializer beside `zeros`** (#50, by @adeerkhan; breaking, see the migration below): `Layer` gains a ninth field, `init: Unit -> P`, the parameters a fresh model
+  starts from, while `zeros` keeps its meaning as the additive identity. The split is what makes a nonzero start safe:
+  `Train.new` still allocates the gradient and the optimizer's moments from `zeros` (so every existing program trains
+  the same bits from the same parameters), and the new `Train.init(~P, ~X, ~Y, ~S, ~m, cfg)` takes the parameters from
+  `init` and everything else from `zeros`. `WithInit(P, X, Y, S, layer, init)` replaces one layer's initializer, and a
+  composite's `init` is its children's (`Seq`, `Seq.at`, `Fork`, `Both`, `Tie`, `Residual`). `RMSNorm`, `LayerNorm` and
+  `GroupNorm` start their gain at 1 and their bias at 0 in `main.bend`, `fast.bend` and `gpu.bend`; the parametric layers
+  still start at 0, because a fan-in policy is a decision about a model rather than about a layer. `demo/init_test.bend`
+  (`make check-init`, 20 assertions) checks a gain of 1 beside a zero gradient, the composition through `Seq`, `Seq.at`,
+  `Fork`, `Both`, `Tie` and `Residual`, `WithInit`, and `Train.init`; `demo/init_lanes_test.bend`
+  (`make check-init-lanes`, 8) checks `fast.bend`'s and `gpu.bend`'s reimplemented norms the same way. A program
+  that constructs `Layer{...}` itself gains one binder, as the `Train` record did in 1.x; `Layer.zeros`, `Train.new`,
+  `OptState.new`, the combinators' `zeros` and every checkpoint are unchanged.
+- **Migration** (#50): a program that builds `Layer{...}` itself adds a ninth binder after `count`, `u => <the
+  parameters it starts from>` (`u => Unit{}` for a layer with no parameters, as `Id` and `Rewire` do), and one that
+  matches on `Layer{...}` adds one more name. Programs that only use the package's layers and combinators change
+  nothing.
+- **InstanceNorm by `GroupNorm`** (#43): no new layer. `GroupNorm(n, len, c, 1n, eps)`, one channel per group, is
+  `nn.InstanceNorm1d` over rows of positions with the channels last. `demo/instancenorm_probe.bend` and
+  `reference/instancenorm_check.py` (`make check-instancenorm`) compare it with `F.instance_norm` and its autograd, with
+  gain 1 and bias 0 (`affine=False`) and with a gain and a bias per channel: y, dX and both parameter gradients, 132
+  numbers, the worst 0.06 of the tolerance. One group of all the channels and the statistics of the whole batch would be
+  off by 0.57 and 0.47. The gain and the bias stay parameters, so a training step moves them (`docs/limitations.md`).
+- **AdaIN by composition** (#43): no new layer. `demo/adain_probe.bend` builds adaptive instance normalization as
+  adaLN is built, with `GroupNorm` at one channel per group in `LayerNorm`'s place: `Tile` broadcasts a multiplier and
+  a shift per sequence over its steps, `Mul2` and `Add2` apply them, and two `Linear` layers of a style vector give the
+  two rows. `reference/adain_check.py` (`make check-adain`) compares y and every gradient with PyTorch (406 numbers,
+  the worst 0.16 of the tolerance), holds y to StyleTTS2's `AdaIN1d` written as it is (0.09), and checks that a
+  multiplier of 1 and a shift of 0 give InstanceNorm's numbers.
+- **`Tile` as nearest upsampling** (#43): with the rows read as time steps, `Tile(len, f, c)` is
+  `F.interpolate(scale_factor=f, mode="nearest")`. `reference/tile_check.py` now compares the probe with it as well,
+  forward and backward (`0.000e+00`). No change to the layer.
+- **`ConvTranspose1d` and `ConvTranspose1dNB`** by @tryingET (#49, for #43): trainable grouped transposed
+  convolution in the CPU and GPU lanes, with PyTorch weight order, stride, symmetric padding, dilation and output
+  padding. `convtranspose1d_length` proves the output-length formula under the constructor guard. `make
+  check-convtranspose1d` compares both passes and an SGD update with PyTorch; `make gpu-convtranspose1d` runs the same
+  probe on CUDA, and `demo/gpu_layers_test.bend` (case 26) checks that `gpu.bend`'s two forms give `main.bend`'s bits,
+  forward, backward and gradient, on the RTX 4050 and on 1 and 16 CPU threads.
+- **A matmul benchmark** (#51, by @adeerkhan): `make bench-matmul` times one square `Mat.matmul_nt` at a size and split
+  depth beside the same product in PyTorch, both on one pinned thread and on 16, alternated, the median of five.
+
+### Conv2d padding guards (#46)
+
+- **`Conv2d` and `Conv2dNB` require positive image sides**: their signatures gain two erased proofs,
+  `2p < k + hs` and `2p < k + ws`, in `main.bend` and `gpu.bend`. `cimg` is `Nat.sub(k + hs, 2p)`, so without them
+  an excessive padding could truncate an image side to 0 cells. `tests/bad_conv2d.bend` and
+  `tests/bad_conv2d_width.bend` reject height-only and width-only violations independently.
+- **Migration**: `Conv2d(n, c, co, k, hs, ws, p, s1, par)` becomes
+  `Conv2d(n, c, co, k, hs, ws, p, s1, par, {==}, {==})`; `Conv2dNB` gains the same two arguments. Existing call
+  sites add `{==}, {==}`. The arithmetic and parameter layout are unchanged.
+- **Two new laws**, `conv2d_cimg_h_exact` and `conv2d_cimg_h_pos`, proved in `PROOF.bend` and checked by
+  `bend PROOF.bend --verdict`: under the height guard, `cimg + 2p = k + hs` and `0 < cimg`. The same `cimg` covers
+  the width. **57 laws in all.**
+
+### Rewire (#47)
+
+- **`Rewire(~X, ~Y, ~f, ~b)`**: a parameter-free `Layer<Unit, X, Y, Unit>` that applies the caller's `f` in the
+  forward pass and `b` to the output gradient in the backward pass. For an inverse backward, the caller must make
+  `b` the inverse of `f` on the gradient; the type checks the input and output types, not that relation. No state or
+  optimizer step is needed.
+- **`two_swap(A, B, C, x)`**: the pair involution `(a, (b, c))` to `(b, (a, c))`, for compositions that `Fork` and
+  `Both` cannot express. Both `demo/adaln_probe.bend` and `demo/adain_probe.bend` now use the package layer and helper
+  instead of local copies. The column split those compositions still need is unchanged (`docs/limitations.md`).
+
+### Conv1d (#45, for #43)
+
+- **`Conv1d`** by @tryingET (#45, reviewed by @adeerkhan): a 1-D convolution with groups, stride, padding and dilation,
+  sequences channels last, `(n·t) x (g·cg)` to `(n·ot) x (g·cog)`, called as
+  `Conv1d(n, g - 1, cg, cog, k - 1, ts, p, s - 1, d - 1, par, {==})` with `t + 2p = eff_k + ts` and
+  `eff_k = 1 + d·(k - 1)`. `im2col1d` gathers each group's windows, one `Lin<cg·k, g·cog>` holds every group's weight
+  and bias (PyTorch's `[C_out, C_in/groups, K]` and `[C_out]`), so the optimizer step, the zero parameters, AdamW's
+  packed moments and the checkpoints serve it unchanged, depthwise (`cg = 1`, `cog = 1`) included. `col2im1d` adds the
+  patch gradient back into the sequence. y, dX, dW and db are `0.000e+00` against `F.conv1d` and its autograd on five
+  shapes: a padded border, an odd strided surplus, a dilation, groups with stride and dilation, and depthwise with
+  `k = 7` (`reference/conv1d_check.py`, `make check-conv1d`).
+- **Its sizes carry a proof**: an erased `2p < eff_k + ts`, so a padding that would leave a sequence of no cells is
+  refused when the program is checked (`tests/bad_conv1d.bend`). `Conv2d` now has the matching 2-D guards (#46).
+- **Nine new laws** in `LAWS.bend`, proved in `PROOF.bend` and checked by `bend PROOF.bend --verdict`, **55 laws in
+  all**, by @tryingET:
+  - `im2col1d_rows`: the gathered matrix has `g·n·ot` rows of `cg·k` numbers, at any size.
+  - `conv1d_roundtrip_window`: `im2col1d` and `col2im1d` name the same sequence cell for every slot inside the
+    sequence, at any group, stride, dilation and padding.
+  - `conv1d_c1len_exact`, `conv1d_c1len_pos`, `conv1d_c1out_exact`: under the guard, the input length is exact and
+    positive and the output length is `ts/s + 1`.
+  - `conv1d_slot_decode`, `conv1d_kt_lt`, `conv1d_ok_pos_in`, `conv1d_ok_tx_in`: a slot the mask `p1_ok` keeps gives
+    the round trip's hypotheses, so `PROOF.bend` reaches it with no extra assumption.
+- **On the GPU lane**: `torch/gpu.bend`'s `Conv1d` gives `main.bend`'s bits, forward and backward, on the RTX 4050 and
+  on 1 and 16 CPU threads (`demo/gpu_layers_test.bend`, case 25: a grouped, strided and dilated shape and a depthwise
+  one). Not in `fast.bend`.
+- **Eleven mutants**, each caught: the gather reading the padding, dilation ignored (law and numbers), every group
+  reading group 0, the length subtracting `p` for `2p`, the mask losing either bound, the scatter adding a padding cell
+  into the sequence, and on the device lane the gather reading the padding, a cell's sum skipping its last candidate
+  and the weight gradient overwritten instead of accumulated. 230 mutants in all: 227 caught, 3 surviving by design.
+
+### MaxPool2d (#42, for #39)
+
+- **`MaxPool2d`** by @adeerkhan (#42, #44): max pooling for any `(n, c, h, w, k, s)`, no padding, images channels last,
+  called as `MaxPool2d(n, c, h - k, w - k, k, s - 1)`. A tie
+  keeps the first cell in row-major order, and windows that overlap (`s < k`) add their gradients into the same input
+  cell. The state is the input, so the backward finds each window's cell again with the forward's scan, which starts
+  from the window's own first cell: a window whose cells are all below `-1e38` gives its maximum and keeps its gradient
+  inside the window. `y` and `dX` are `0.000e+00` against `F.max_pool2d(..., return_indices=True)` and its autograd on
+  five cases: windows that tile, that overlap, two images, a tie and that low window (`reference/maxpool_check.py`,
+  `make check-maxpool2d`). A window holding a NaN gives a number where PyTorch gives NaN (`docs/limitations.md`).
+- **Its sizes are `Conv2d`'s** (#44, by @adeerkhan): the image is written as the kernel plus a surplus and the stride
+  minus one, so a kernel larger than its image and a stride of 0, which PyTorch refuses, cannot be written. A kernel
+  of 0 still can (`docs/limitations.md`).
+- **Two new laws** in `LAWS.bend`, proved in `PROOF.bend` and checked by `bend PROOF.bend --verdict`, **46 laws in all**
+  (with `dtype.bend`'s `unpair_pair`), both by @adeerkhan:
+  - `mp_count`: with a surplus `h - k = q·s + r` and `r < s` (written `s = 1 + r + a`), the output count
+    `(h - k)/s + 1` is `q + 1`, by `div_blocks` then `div_rest`.
+  - `mp_scatter`: the two spellings of the backward's write cell name the same number, `mp_flat`'s
+    `(image·h·w + plane)·c + ch` and the image base plus `plane·c`. The proof uses no bound on `ky` or `kx`; that the
+    write stays inside its window is a test, not a claim of the law.
+- **On the GPU lane**: `torch/gpu.bend`'s `MaxPool2d` gives `main.bend`'s bits, forward and backward, on the RTX 4050
+  and on 1 and 16 CPU threads (`demo/gpu_layers_test.bend`, case 24, four shapes: windows that overlap by one row and
+  column, windows that tile at a size past 2^14 leaves, 14,400 windows that all overlap, two thirds of them holding
+  their maximum more than once, and a stride past the kernel). Its backward is a sum per input cell, over the windows
+  that chose it, in `main.bend`'s order. Not in `fast.bend`.
+- **Seven mutants**, each caught: on each lane, a tie going to the later cell and a scan started from 0.0; on the CPU
+  lane, a cell two windows chose keeping only the last gradient, and `mp_flat` stepping a row by `h` (the law
+  `mp_scatter` fails); on the device lane, a cell taking the gradient of every window over it. 219 mutants in all: 216
+  caught, 3 surviving by design.
+
 ## 2.1.0 (2026-11-11)
 
 A minor release: three layers for image models (`Conv2dNB`, `Tile`, `RoPE2d`, each on the CPU and the GPU lane),

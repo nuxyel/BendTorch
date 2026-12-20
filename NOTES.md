@@ -2609,3 +2609,292 @@ runs it after the merge, and `docs/limitations.md` says so.
 - `make package CORE=bendtorch VERSION=2.1.0.0` failed first: `scripts/package.sh` still wanted 19 zeros from
   `fast_test`, which prints 21 since the triangle branch's Attention case (the branch had updated the Makefile,
   `check_js.sh` and `mutate.py`, not the package script). Fixed; every package test green.
+
+## v2.1.0 on BendHub (2026-11-11)
+
+- Release PR #41, its full CI run green (1h23m), merged as f91e3b2, tagged v2.1.0.
+- Gates on Bend 2.0.40 before the PR (above); `make package CORE=bendtorch VERSION=2.1.0.0`, every package test green.
+- Published from `build/packages/` at the tag's content: `bendtorch@2.1.0.0` `0x82db62d229f00333d556466609c8ab27`,
+  `bendtorch-fast@2.1.0.0` `0x15711843f1bd3875f6915c12fd7c38bb`, `bendtorch-gpu@2.1.0.0`
+  `0xc222e83b37d53779b42f2125d79e6c55`, `bendtorch-load@2.1.0.0` `0x558ff3ef0e2c670a7a9a529b0d91fc45`. Each published on
+  the first try.
+- GitHub release v2.1.0.
+
+## InstanceNorm is GroupNorm with one channel per group (2026-11-16, #43)
+
+- #43 lists InstanceNorm among the layers a text-to-speech model wrote for itself on top of the package. It is already
+  there: `GroupNorm(n, hw, ng, cg, eps)` normalizes each image's group of `cg` channels over `hw·cg` numbers, so
+  `cg = 1` is each channel of each sequence over its positions. No layer is added to `torch/`.
+- `demo/instancenorm_probe.bend`: `GroupNorm(2n, 5n, 3n, 1n, 1e-5)` over 2 sequences of 5 steps and 3 channels, with
+  gain 1 and bias 0 and with a gain and a bias per channel. `reference/instancenorm_check.py` (`make
+  check-instancenorm`) compares y, dX and both parameter gradients with `F.instance_norm` and its autograd: 132 numbers,
+  78 bit-identical, the worst 0.061 of the tolerance.
+- The check tells the neighbours apart. Its two controls: one group of all three channels is off by 0.57 and the
+  statistics of the whole batch by 0.47. Two planted probes fail it: `GroupNorm(2n, 5n, 1n, 3n, eps)` at 618,092 times
+  the tolerance and `GroupNorm(1n, 10n, 3n, 1n, eps)` at 489,477, and each lands on its own control (3.6e-7 and 1.2e-7).
+- Left: `affine=False` while training (the gain and the bias are parameters, a step moves them, and nothing in the
+  package holds a layer's parameters still); running statistics; AdaIN, which would be adaLN's composition with this
+  normalization in `LayerNorm`'s place, not built.
+- Gates (Bend 2.0.40, busy machine on battery, pass/fail only): `make laws check-instancenorm` green, which is what
+  `make affected` asks for; `make affected-check` and `make check-rts` pass; bend-lint has no finding on the probe. No
+  file in `torch/` changed but its README, so no mutants.
+
+## Tile is nearest upsampling when the rows are time steps (2026-11-16, #43)
+
+- #43 also lists nearest temporal upsampling. `Tile(b, t, c)` sends row i to rows i·t .. i·t + t - 1, so over a
+  sequence's rows it repeats every time step t times, which is `F.interpolate(scale_factor=t, mode="nearest")`.
+- `reference/tile_check.py` compares `demo/tile_probe.bend`'s y and dX with it too, one sequence of 2 steps and 4
+  channels in PyTorch's (N, C, L) layout: `0.000e+00` forward and backward. The probe did not change.
+- A factor that is not whole, and the other modes, are not this layer.
+- Gates (busy machine on battery, pass/fail only): `make check-tile` green and `Tile`'s two mutants caught by the
+  changed check, which is what `make affected` asks for.
+
+## AdaIN as a composition (2026-11-16, #43)
+
+- #43 lists AdaIN next to InstanceNorm. With InstanceNorm as `GroupNorm` at one channel per group (above), AdaIN is
+  adaLN's composition (#19) with that layer in `LayerNorm`'s place, so no layer is added to `torch/`.
+  `demo/adain_probe.bend` builds, over 2 sequences of 5 steps and 4 channels: the modulation
+  `Tile(sh) + Tile(m)·InstanceNorm(x)` (`Both(Tile, Both(Tile, GroupNorm))`, then `Mul2` and `Add2`), and the whole
+  thing with `m` and `sh` from two `Linear(3, 4)` of a style vector (`Both(Fork(Lm, Lsh), Id)`, a regrouping, then the
+  modulation). Its helpers are the adaLN probe's.
+- `reference/adain_check.py` (`make check-adain`): y, the gradients of `x`, the style, `m`, `sh` and every parameter's
+  against PyTorch, 406 numbers, 270 bit-identical, the worst 0.163 of the tolerance. The y of the whole thing is also
+  held to StyleTTS2's `AdaIN1d` written as it is (`nn.InstanceNorm1d(4, affine=False)`, one `nn.Linear(3, 8)` cut by
+  `chunk`, `(1 + gamma)·norm(x) + beta`, from the same weights): 0.087 of the tolerance. The modulation with `m = 1`,
+  `sh = 0` gives `GroupNorm`'s numbers, forward, `dx` and both parameter gradients.
+- Two planted probes fail it: the gradients of `m` and `sh` swapped in the regrouping's inverse, at 2,754,282 times
+  the tolerance (y still right), and one group of four channels in place of four groups of one, at 1,716,964.
+- What it takes from outside the package is what adaLN took: `Rewire`, and two `Linear` layers where `AdaIN1d` has one
+  cut in two. `m` is `1 + gamma`, with the 1 in its bias. `GroupNorm`'s gain and bias sit at 1 and 0 and are still
+  parameters.
+- Left: the GPU lane (`gpu.bend` has `GroupNorm`, `Tile`, `Mul2`, `Add2` and `Linear`; the probe uses `main.bend`'s);
+  AdaLayerNorm, which is adaLN's own probe with a style in the condition's place.
+- Gates (Bend 2.0.40, busy machine on battery, pass/fail only): `make laws check-adain` green, which is what `make
+  affected` asks for; `make affected-check` and `make check-rts` pass; bend-lint has no finding on the probe. No file
+  in `torch/` changed but its README, so no mutants.
+
+## MaxPool2d (#42), and its device twin (2026-11-17)
+
+- #42 (@adeerkhan) adds `MaxPool2d(n, c, h, w, k, s)` for #39: each `k x k` window's maximum at stride `s`, no padding,
+  images channels last. A tie keeps the first cell in row-major order, windows that overlap add their gradients into
+  the same cell, and the state is the input: the backward finds each window's cell again with the forward's scan
+  (`mp_win`). `reference/maxpool_check.py` against `F.max_pool2d(..., return_indices=True)` and its autograd, five
+  cases: y and dX 0.000e+00. Two laws, `mp_count` and `mp_scatter`, 46 in all.
+- The review (2026-11-16) found three things on the first head (974e168), all fixed in 6e4e1f2. The scan started from
+  `-1e38` and index 0, so a window whose cells are all below that gave `-1e38` and kept index 0: six cells at `-2e38`,
+  k 2, s 1, dy [1, 2] gave y [-1e38, -1e38] and dX [3, 0, 0, 0, 0, 0], where PyTorch gives [-2e38, -2e38] and
+  [1, 2, 0, 0, 0, 0]. `mp_win` now takes a `first` flag and keeps the window's first cell whatever its value; that
+  case is the probe's `c4`. `mp_scatter` named five premises its proof never used (it still proves with both checkers
+  without them), and its texts said the write lands inside the window, which it does not show: they now say what it
+  proves, that two spellings of the write's cell are the same number. And the CHANGELOG entry had been written into
+  2.1.0's released section.
+- Merged into devel (8999c69) after `make laws check` on 6e4e1f2 (7 min 21 s).
+- `torch/gpu.bend`'s `MaxPool2d`, `main.bend`'s types and name. The forward is a cell bang over the `n·oh·ow·c` output
+  cells, each running `mp_win`'s scan in `U32` (`mpw`). The backward cannot be the CPU's scatter, since two windows may
+  write one cell: it is a cell bang over the `n·h·w·c` input cells, each walking the windows that read it (up to `k`
+  candidates an axis, as `col2im` does), running each one's scan and adding its `dy` when the scan ended on this cell,
+  in increasing output cell, which is the order `mp_b_go` adds them into its zeros. So both passes give `main.bend`'s
+  bits. `mp_fwd`, `mp_bwd` and `MaxPool2d` reach tensor-gpu and are in `GPU_DEFS`.
+- `demo/gpu_layers_test.bend` case 24: y and dX at four shapes (windows that overlap by one row and column, 2 x 3 x 9
+  x 7 with k 3 and s 2; windows that tile past 2^14 leaves, 4 x 16 x 32 x 32 with k 2 and s 2; every window over its
+  neighbours, 2 x 8 x 32 x 32 with k 3 and s 1; a stride past the kernel, 1 x 5 x 7 x 5 with k 2 and s 3). 0 ulps with
+  `+RTS --gpu off -RTS` on 1 and 16 threads and on the RTX 4050, so `make gpu` bounds it at 0. The Makefile,
+  `scripts/gpu_expcr.sh` and `scripts/mutate.py` expect 25 cases.
+- The first version of case 24 let a mutant live. The test's inputs take 1,000 levels and, as the hash walks them, no
+  window of the four shapes held its maximum twice (0 of 72, 16,384, 14,400 and 20 windows), so a
+  device scan that gave a tie to the later cell printed the same 0. The overlapping shape now reads an input of five
+  levels: 9,569 of its 14,400 windows hold their maximum more than once, and that mutant is caught.
+- Seven mutants, each as expected: on each lane, a later cell that only equals the maximum taking it, and the scan
+  started from 0.0 instead of the window's first cell; on the CPU, a cell two windows chose keeping the last gradient
+  instead of the sum, and `mp_flat` stepping a row by `h` (the law `mp_scatter` fails); on the device, a cell taking
+  the gradient of every window over it. 219 mutants in all, 216 caught and 3 surviving by design; the README's figure
+  is drawn again.
+- Not guarded, and in `docs/limitations.md`: `MaxPool2d(1n, 1n, 2n, 2n, 3n, 1n)`, a kernel larger than its image,
+  type-checks, counts one window and gives 4.0 from cells read past the image (the indexes wrap); `mp_oh(4n, 2n, 0n)`
+  is 1. PyTorch 2.14.1 raises on both ("Output size is too small", "stride should not be zero"). `Conv2d` writes its
+  size as the kernel plus a surplus and its stride as `s - 1`, which rules both out in the type; `MaxPool2d` does not
+  yet. `mp_count` is about the formula `(h - k)/s + 1`, not about the def `mp_oh` that computes it. A window holding
+  a NaN gives a number (the strict `>` skips it) where PyTorch gives NaN.
+- In passing: the README's limits still said a UNet needs RoPE2d (#18) and adaLN (#19), both in 2.1.0.
+- Gates (Bend 2.0.40, the machine in use, pass/fail only): `make laws check` on the PR's head and again on the tree
+  with the twin (7 min 21 s and 7 min 1 s); `make gpu` (6 min 42 s: MaxPool2d 0 ulps on the RTX 4050, every case 0
+  with `exp_cr`, the other device bounds where they were: SiLU 4, cross-entropy 4, attention 176,128, small 7,680,
+  full 172,032, full small 8,192, GELUErf's dX 113); `make smol smol-gpu bits-smol reader` (16 min 38 s); the seven
+  new mutants as expected; `make affected-check` and `make check-rts`; bend-lint with no finding on `main.bend`,
+  `gpu.bend`, the probe and the device test. The other mutants a change to `main.bend` calls for (178 by
+  `make affected`) run in CI on the push, not here.
+
+## MaxPool2d takes Conv2d's sizes (#44, 2026-11-17)
+
+- #44 (@adeerkhan) closes the first of the two gaps the entry above left: the layer is now called as
+  `MaxPool2d(n, c, h - k, w - k, k, s - 1)` in `main.bend` and `gpu.bend`, `Conv2d`'s convention, so a kernel larger
+  than its image and a stride of 0 cannot be written. Only the two `MaxPool2d` defs changed; `mp_oh` .. `mp_bwd` still
+  take `h`, `w` and the stride. The five cases of the probe and the four shapes of case 24 are the same sizes written
+  the new way, and no number moved.
+- Still writable: a kernel of 0. `MaxPool2d(1n, 1n, 2n, 2n, 0n, 0n)` type-checks and gives nine cells of 0.0 from a
+  2 x 2 image; PyTorch 2.14.1 raises ("kernel size should be greater than zero"). In `docs/limitations.md`. `mp_count`
+  is as it was, about the formula.
+- On the merge I rewrote the CHANGELOG entry into #42's section (the layer is not released yet, so there is one entry
+  for it) and left out its line about `torch/fast.bend` failing on `Array.get_unchecked`: with the pinned Bend 2.0.40
+  `make laws` passes here and on CI, on the PR's head too.
+- Gates (Bend 2.0.40, the machine in use, pass/fail only): on the PR's head, `make laws check-maxpool2d
+  check-gpu-layers`, the seven MaxPool2d mutants (7 as expected) and `make gpu` (case 24 at 0 ulps on the RTX 4050);
+  its CI run passed too.
+
+## Conv1d (#45, for #43, 2026-11-23)
+
+- #45 (@tryingET, reviewed by @adeerkhan) adds `Conv1d` with groups, stride, padding and dilation, the first layer
+  #43's text-to-speech model asked for, built as `Conv2d` is: `im2col1d`, one `Lin<cg·k, g·cog>` for every group, and
+  `col2im1d`. Adeer's review asked for two things, and the PR's second commit (715bcb9) did both: an erased proof of
+  `2p < eff_k + ts` in the constructor, so `c1len`'s `Nat.sub` cannot truncate the input to no cells
+  (`tests/bad_conv1d.bend` is refused), and the window law's hypotheses derived from the mask `p1_ok` instead of
+  assumed. Nine laws in all (55 with the rest), eleven mutants.
+- CI did not start on the PR for three days: GitHub holds the workflow runs of a first-time contributor until I approve
+  them, and that is what the "UNSTABLE" Adeer asked about was. Approved on 2026-11-23; the run of the stale first head
+  was cancelled by the workflow's concurrency, and 715bcb9's selected gates passed (2026-11-24 01:54 UTC), with all
+  eleven Conv1d mutants caught among 189 of the 230. Merged as 8412dfc.
+- Gates on 715bcb9 here (Bend 2.0.40, the machine in use, pass/fail only): `make laws check-conv1d check-gpu-layers
+  check-rts` (the five probe cases at `0.000e+00` on y, dX, dW and db; the 26 layer cases at zero on 1 and 16 CPU
+  threads), and `demo/gpu_layers_test.bend` built with CUDA on the RTX 4050, Conv1d's case at 0 ulps and the others
+  with the numbers Adeer listed from his RTX 5060. `make check-conv1d` and `make laws` again on devel after the merge.
+  Not run: the whole `make gpu`, `make check` and `make mutate`.
+- On the merge I added the CHANGELOG entry, the claims table and the limitations, the README's counts and the mutants
+  chart, and reworded the two comments that named the depthwise case after a model by its shape.
+- Found in the review: `Conv2d` has the hole #45 closes for `Conv1d`. `cimg` is `Nat.sub(k + hs, 2p)`, so
+  `Conv2d` with `k = 1`, `hs = 0`, `p = 1` type-checks an image of 0 cells with an output of 2 x 2. In
+  `docs/limitations.md`; I invited the same guard as a follow-up PR on #45.
+- The Sunday full run on 2026-11-22 was cancelled at its 90-minute `timeout-minutes`, in the JavaScript lane, but the
+  time went to the mutants: 73 minutes for 219, against 53 for 212 a week before (the whole run took 67). With
+  Conv1d's eleven the full run would pass 90 again, so the limit is now 150.
+
+## Conv2d's padding guards (#46, 2026-11-25)
+
+- The review asked for the local `.gitignore` hunk to be dropped, the law comment to say that the height law covers
+  the width through the shared `cimg`, and the signature migration to be documented. All three are done. The
+  CHANGELOG has the old nine-argument and new eleven-argument forms; the limitations, API, design and law docs and
+  the README's badge are updated (57 laws including `dtype.bend`'s `unpair_pair`).
+- `tests/bad_conv2d.bend` now violates only the height guard and `tests/bad_conv2d_width.bend` only the width guard,
+  each with the other guard true. Both are rejected with `expected: True{}`, `observed: False{}`, so neither proof
+  can be dropped while the other still rejects the fixture.
+- Gates on the review head (Bend 2.0.40, Lean 4.34.0, 2.5 GB memory guard): `make check` and `make affected-check`
+  pass; `make check-js` passes; `make check-conv2d` and `make check-conv2dnb` give `0.000e+00` on every case;
+  `make check-gpu-layers` gives `main.bend`'s bits for all 26 cases on 1 and 16 CPU threads; `make check-rts` passes.
+- `make mutate`: 230 mutants, 227 as expected, 3 skipped because `../llama.bend/data/smollm2-135m/hf/model.safetensors`
+  is absent. The three survivors are the documented equivalent/accidental ones: GPU cross-entropy's block size,
+  packed AdamW's spare half-word, and the 1-cell whole-tensor sum (whose bounds mutant is caught). The full CUDA
+  `make gpu` was not run for this change; the focused GPU-layer gate is the CPU-thread lane.
+
+## Rewire in the package (#47, 2026-11-25)
+
+- The review asked for both conditioned probes to use the package layer, descriptive helper names, an explicit
+  statement that the inverse backward is the caller's responsibility and unchecked, and the local `.gitignore` hunk
+  removed. `demo/adaln_probe.bend` and `demo/adain_probe.bend` now use `T.Rewire`; `sw`/`sw2` are replaced by one
+  package helper, `two_swap`, with no local copy in either probe. The comment above `Rewire` says what `b` must do
+  and that nothing checks it. `docs/limitations.md`, `torch/README.md`, `docs/design.md` and the CHANGELOG record the
+  contract and the column split that is still missing.
+- `demo/ops_test.bend` and `reference/test_ops.py` have one direct exact case: three differently shaped matrices
+  through `(a, (b, c))` to `(b, (a, c))` and back, so a misroute cannot type-check. Its tensors are drawn after the
+  existing cases, leaving their inputs unchanged. The native and JavaScript ops suites pass: 65,980 numbers, 57,696
+  bit-identical to PyTorch, worst error 0.427 of the tolerance; the six Rewire outputs and gradients are in the exact
+  tier. adaLN remains 390 numbers, 235 bit-identical, worst 0.381; AdaIN remains 406, 270, worst 0.163 and 0.087
+  against StyleTTS2's form.
+- Gates on the review head (Bend 2.0.40, Lean 4.34.0, 2.5 GB memory guard): `make check`, `make check-js`,
+  `make laws check-ops check-adaln check-adain check-gpu-layers` and `make affected-check` pass. The device-layer
+  comparison in `make check-gpu-layers` is the CPU-thread lane; the full CUDA `make gpu` was not run for this layer.
+- `make mutate` was started and then cancelled by the user before it produced a result. No mutation count is claimed.
+  The cancellation interrupted a mutant before its restore step; that one GPU `Add2` change was reverted, and the
+  focused gates above were rerun on the restored tree.
+
+## An initializer beside zeros (#50, 2026-12-05)
+
+- @adeerkhan's #50 found that `Layer` had one initializer, `zeros`, and that it was also the identity the gradient and
+  both Adam moments come from. A norm built from it starts with gain 0, so its forward is all zeros at step 0, and a
+  norm whose `zeros` returned 1 would seed the gradient and the moments with 1. My demos never hit it because they
+  start from PyTorch's parameters through `Train.new`, but a model without a PyTorch twin had no clean way to say
+  "gain 1".
+- The fix is a ninth field, `init`, beside `zeros`: `zeros` stays the identity, `init` is where a fresh model starts.
+  `Train.new` is unchanged (same bits from the same parameters); `Train.init` takes the parameters from `init` and the
+  rest from `zeros`, and `WithInit` replaces one layer's. The norms start at gain 1 and bias 0 in all three lanes; the
+  parametric layers still start at 0, because a fan-in policy is a model's choice. It breaks every hand-written
+  `Layer{...}`, so it goes into the next release as a breaking change, next to #46's `Conv2d` signature.
+- My review (2026-12-02) asked for a rebase on #46 and #47, `init` in the package `Rewire`, and the NOTES hunk
+  dropped; the push of the same day (07da62d) did all three and added tests for every combinator and the fast and gpu
+  norms. The selected CI gates passed on it, and the PR lists `make laws`, `check`, `check-js`, `bits`, the 215
+  selected mutants and the device lane on Adeer's RTX 5060. Merged as 382d154.
+- Gates here on devel after the merge (Bend 2.0.40, the machine in use, pass/fail only): `make laws`, `make
+  check-init` (20 assertions), `make check-init-lanes` (8) and `make bits`. Not run: the full `make check`, `make
+  mutate` and `make gpu`.
+- #49 (ConvTranspose1d) was ready at the same time; I merged #50 first and asked for `init` in `ct1_matrix` there.
+
+## A matmul benchmark (#51, 2026-12-05)
+
+- @adeerkhan's #51 adds `demo/bench_matmul.bend`, one square `A·Bᵀ` (`Mat.matmul_nt`) timed with `IO.now` at a
+  runtime size and split depth, `reference/bench_matmul.py`, which runs it beside the same product in PyTorch, and
+  `make bench-matmul`. My review asked for the BLAS/cuBLAS idea to leave the PR (the math stays in Bend, and the gap is
+  something to measure, not to route around), the same statistic on both sides, and the thread lanes of `make bench`.
+  3688b7e did all of it: the median of five for both, the two alternated, one thread pinned to CPU 3 and 16 threads.
+  Merged as a3fbb82; on devel I fixed the demo's header, which still said it compared NumPy.
+- The numbers in the PR were taken on Adeer's machine while it was busy, so none go into the README. I'll take the
+  published ones on an idle run here.
+- `reference/test_ops.py` now runs PyTorch on one thread, as the other references do (I said so on #49 on
+  2026-12-02). `make check-ops` still passes: 65,980 numbers, worst error 0.427 of the tolerance, as before, and
+  57,688 bit-identical to PyTorch, 8 fewer than the 57,696 with PyTorch's default threads. Those 8 are in the
+  tolerance tier; the exact tier is unchanged.
+
+## ConvTranspose1d (#49, 2026-12-05)
+
+- @tryingET's #49 adds `ConvTranspose1d` and `ConvTranspose1dNB` with groups, stride, padding, dilation and
+  output_padding, in the CPU and GPU lanes, the opposite map of #45's `Conv1d` and the second layer #43's
+  text-to-speech model asked for. A guard keeps output_padding below the stride or the dilation, as PyTorch allows,
+  and three bad programs (`tests/bad_ct1_*.bend`) are refused; a length law, a PyTorch probe
+  (`make check-convtranspose1d`) and new mutants come with it. @adeerkhan ran it on a device.
+- My review (2026-12-02) asked for the NOTES hunk, the top-level README's ops row and the mutants chart to stay out
+  of the PR, so they could be redrawn once on devel. ab4c9f4 did that (the README keeps the laws badge, 58, and one
+  sentence in the limitations list). After I merged #50 the PR needed `init` in `ct1_matrix`; 337efbd added it and
+  47c2e2e fixed a Makefile line. The selected CI gates passed on 47c2e2e in 55 minutes.
+- #51 merged in the meantime and both PRs added a demo to `DEMOS`, so I merged #49 here (aad00aa) with both in the
+  list. Gates on the merge (Bend 2.0.40, the machine in use, pass/fail only): `make laws`, `check-convtranspose1d`
+  (CPU and the GPU build on CPU threads), `check-ops` (66,410 numbers, 58,024 bit-identical, worst 0.427 of the
+  tolerance), `check-init`, `check-init-lanes`, `check-gpu-layers` (main.bend's bits on 1 and 16 threads) and
+  `make build`. Not run: the full `make check`, `make mutate` and `make gpu`; tryingET's full mutation run had not
+  reported when I merged.
+- Left for devel: the window law (input i writing to i·s - p + tap·d, the backward reading the same cells) is a follow-up,
+  like #29 for Conv2d; and a case in `demo/gpu_layers_test.bend`.
+- The full `make mutate` on devel after the merge (7a5441b; Bend 2.0.40, the SmolLM2-135M checkpoint present, so
+  nothing skipped): 233 mutants, 233 as expected, 230 caught and the same three surviving by design (GPU
+  cross-entropy's block size, packed AdamW's spare half-word, the 1-cell whole-tensor sum). It also covers #50 and
+  #51, merged the same day. The README's badge, count and chart (`docs/media/mutants.mjs`) are redrawn at 233.
+
+## Release 3.0.0: the gates, and the matmul benchmark on an idle machine (2026-12-06)
+
+- At 6d040fe's code (Conv1d, ConvTranspose1d, MaxPool2d, the Conv2d guards, Rewire, `Layer.init`, the matmul benchmark,
+  ConvTranspose1d's GPU-layer case), Bend 2.0.40, Lean 4.34.0, on AC power: `make laws check bits corpus gpu smol
+  smol-gpu bits-smol reader check-js mutate-smol` green (corpus sha256 a9b9fa1cffdef55c, 2.1.0's, the same bits on 1
+  and 16 threads; mutate-smol 6 of 6), and `make gpu` on the RTX 4050 with the 27 GPU-layer cases.
+- `scripts/mutate.py` still wanted 26 zeros from `gpu_layers_test` and from `gpu_expcr.sh`, which print 27 since
+  ConvTranspose1d's case: every GPU-layer gate would have failed on the unmutated code too, so its mutants would have
+  read as caught for the wrong reason. Fixed (6d040fe) before the run. `make mutate` then: 233 mutants, 233 as
+  expected (230 caught, the same three surviving by design), in 78 minutes.
+- `make bench`, idle, the same day: MNIST epoch 1.5 s on 1 thread and 1.1 s on 16 (PyTorch 0.32 and 0.26); the
+  tiny Llama's step 0.7 and 0.8 ms (PyTorch 2.0 and 5.4); the SmolLM2-sized block's step 630 and 120 ms (PyTorch 107
+  and 48). Within noise of the README's table of 2026-11-07, so the release changes no speed I measure.
+- `make bench-matmul` (#51), idle, right after the mutation run had finished and two minutes of rest: one square
+  `A·Bᵀ`, median of five, alternated with PyTorch 2.14.1 on CPU, one thread pinned to CPU 3 or 16 threads:
+
+  | n | threads | par | Bend ms | Bend GFLOP/s | PyTorch ms |
+  |---:|---:|---:|---:|---:|---:|
+  | 1024 | 1 | 0 | 119 | 18.0 | 15.7 |
+  | 1024 | 1 | 4 | 135 | 15.9 | 15.7 |
+  | 1024 | 16 | 0 | 130 | 16.5 | 5.0 |
+  | 1024 | 16 | 2 | 76 | 28.3 | 4.6 |
+  | 1024 | 16 | 4 | 63 | 34.1 | 4.6 |
+  | 2048 | 1 | 0 | 948 | 18.1 | 124.5 |
+  | 2048 | 16 | 0 | 978 | 17.6 | 32.1 |
+  | 2048 | 16 | 2 | 1117 | 15.4 | 31.4 |
+  | 2048 | 16 | 4 | 632 | 27.2 | 30.7 |
+
+  On one thread PyTorch is 7.6x faster at both sizes; on 16, 14x at 1024 (par 4) and 21x at 2048 (par 4). A split
+  depth only pays with threads to run it: on one thread par 4 is 13% slower than par 0. At 2048 on 16 threads par 2 was
+  slower than par 0 (1117 against 978 ms) in this run and par 4 1.5x faster; I have not looked into why par 2 loses
+  there. The full table is in the run's output; the numbers in #51's description were taken on a busy machine and on
+  another CPU, so these replace them.
