@@ -49,6 +49,7 @@ CNB = numeric("conv2dnb_probe", "conv2dnb_check.py")
 MP = numeric("maxpool_probe", "maxpool_check.py")
 CT1 = numeric("convtranspose1d_probe", "convtranspose1d_check.py")
 CONV1 = numeric("conv1d_probe", "conv1d_check.py")
+GRADS = numeric("gradcheck", "gradcheck.py")
 
 
 ST135 = Path(os.environ.get("LLAMA_BEND", "../llama.bend")) / "data/smollm2-135m/hf/model.safetensors"
@@ -178,6 +179,21 @@ TINY16 = tiny16
 
 # (name, file, before, after, gate, expected): expected is "caught", or the reason it is allowed to survive
 MUTANTS = [
+    ("gradcheck: LayerNorm input gradient drops its variance term", "torch/main.bend",
+     "lnb_w(q, (j + 1 : U32), off, mu, r, ma, mb, Array.set(F32, dx, (off + j : U32), ((((b * c : F32) - ma : F32) - (xh * mb : F32) : F32) * r : F32))",
+     "lnb_w(q, (j + 1 : U32), off, mu, r, ma, mb, Array.set(F32, dx, (off + j : U32), (((b * c : F32) - ma : F32) * r : F32))",
+     GRADS, "caught"),
+    ("gradcheck: Conv2d scatter ignores padding", "torch/main.bend",
+     "        add_if(Bool.and(Nat.is_lt(pos, Nat.mul(n, per)), p_ok(i, oy, ox, h, w, k, p, s)),",
+     "        add_if(Nat.is_lt(pos, Nat.mul(n, per)),", GRADS, "caught"),
+    ("gradcheck: attention input gradient drops the softmax row sum", "torch/main.bend",
+     "      A2{p, Array.set(F32, g, idx, ((y * (d - s : F32) : F32) * sc : F32))}\n"
+     "    case 1n+q Tuple{g, +d} Tuple{p, +y}:\n"
+     "      gfix(q, (idx + 1 : U32), s, sc, Array.get(F32, Array.set(F32, g, idx, ((y * (d - s : F32) : F32) * sc : F32))",
+     "      A2{p, Array.set(F32, g, idx, ((y * d : F32) * sc : F32))}\n"
+     "    case 1n+q Tuple{g, +d} Tuple{p, +y}:\n"
+     "      gfix(q, (idx + 1 : U32), s, sc, Array.get(F32, Array.set(F32, g, idx, ((y * d : F32) * sc : F32))",
+     GRADS, "caught"),
     ("SGD: allocate two moment buffers", "torch/main.bend",
      "case CSGD{lr}: NoMom{}", "case CSGD{lr}: TwoMom{Layer.zeros(P, X, Y, S, m), Layer.zeros(P, X, Y, S, m)}", INFRA, "caught"),
     ("momentum: initialize no buffer", "torch/main.bend",

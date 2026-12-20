@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gradcheck: each layer's backward against central differences of its own forward.
+"""Check representative backward shapes against central differences.
 
   reference/.venv/bin/python reference/gradcheck.py .scratch/gradcheck
 
@@ -8,9 +8,9 @@ difference between the analytic derivative (Layer.bwd) and the numeric one
 (central differences of Layer.fwd) for the input and the parameters, as raw
 32-bit words. This decodes them and gates on the relative difference.
 
-A wrong sign, a missing term, a wrong accumulation order or a parameter read
-from the wrong cell all show up as a relative difference of order 1; a correct
-backward differs from central differences only by F32 rounding (~1e-5 here).
+With the demo's step of 1e-2, the 1e-3 gate allows for central-difference
+truncation and F32 rounding when subtracting nearby loss values. It stays
+well below the errors caused by the missing terms in the mutation tests.
 """
 import struct
 import subprocess
@@ -27,7 +27,9 @@ def f32(word):
 
 def main():
     binary = sys.argv[1] if len(sys.argv) > 1 else ROOT + "/.scratch/gradcheck"
-    out = subprocess.run([binary], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        [binary, "+RTS", "--threads", "1", "-RTS"], capture_output=True, text=True, check=True,
+    ).stdout
     seen, bad = {}, []
     for line in out.splitlines():
         parts = line.split()
