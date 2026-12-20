@@ -18,10 +18,13 @@ PY=reference/.venv/bin/python
 # layers are comptime values, so it cannot be read from the runner's thread count. At one worker
 # the split only costs (par 4 is 11-32% slower than par 0 at 1 thread on these shapes), so the
 # 1-thread lane runs a build with par 0 rather than the depth tuned for 16 threads.
-if [ ! -x .scratch/smol_block_par0 ]; then
-  sed 's/^  8n$/  0n/' demo/smol_block.bend > .scratch/smol_block_par0.bend
-  bend .scratch/smol_block_par0.bend -o .scratch/smol_block_par0
+src=.scratch/smol_block_par0.bend
+perl -0pe 's/^def PAR\(\) -> Nat:\n  [1-9][0-9]*n$/def PAR() -> Nat:\n  0n/m' demo/smol_block.bend > "$src"
+if cmp -s demo/smol_block.bend "$src"; then
+  echo "bench: expected a nonzero PAR() in demo/smol_block.bend" >&2
+  exit 2
 fi
+bend "$src" -o .scratch/smol_block_par0
 out=.scratch/bench-$(date +%Y%m%d-%H%M%S).tsv
 echo -e "round\tsystem\twork\tthreads\tseconds" > "$out"
 pin() { if [ "$1" = 1 ]; then echo "taskset -c 3"; fi; }
