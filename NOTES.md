@@ -2898,3 +2898,14 @@ runs it after the merge, and `docs/limitations.md` says so.
   slower than par 0 (1117 against 978 ms) in this run and par 4 1.5x faster; I have not looked into why par 2 loses
   there. The full table is in the run's output; the numbers in #51's description were taken on a busy machine and on
   another CPU, so these replace them.
+
+## v3.0.0 on BendHub (2026-12-19)
+
+- Release PR #59, its full CI run green (58 min), merged as caace67, tagged v3.0.0; the CHANGELOG dated 2026-12-19.
+- Gates: the overnight run of 2026-12-06 (above), on the same code; `make package CORE=bendtorch VERSION=3.0.0.0` green
+  again on 2026-12-19, every package test green.
+- Published from `build/packages/` at the tag's content: `bendtorch@3.0.0.0` `0x0bb07023b4031983409e58ff9c69e4b6`,
+  `bendtorch-fast@3.0.0.0` `0xddd6eeb6b8d8d870626f5c4b3ea6f64e`, `bendtorch-gpu@3.0.0.0`
+  `0x9002be0d1d41f9332b25b858637fff0a`, `bendtorch-load@3.0.0.0` `0x41446d65a1c9f1eecfd2cbc3dca2b22c`. Each on the first
+  try; the four import together from a clean folder.
+- GitHub release v3.0.0.
