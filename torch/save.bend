@@ -8,7 +8,9 @@
 # fine for a small model; the format is exact and PyTorch reads it.
 #
 # The tensors are written in the order given. The names and shapes in the header are the only
-# description PyTorch gets, so the caller's names are the state-dict names.
+# description PyTorch gets. Use distinct ASCII names without quotes, backslashes or control
+# characters, and JSON arrays of nonnegative decimal dimensions for the shapes. This keeps
+# String.length equal to the header's UTF-8 byte length without a JSON escaping pass.
 import Base
 import ./main.bend as T
 
@@ -17,25 +19,23 @@ import ./main.bend as T
 type TE is Type:
   TE{name: String, shape: String, n: Nat, xs: List<&2, F32>}
 
-# the four little-endian bytes of a U32
-def le4(+w: U32) -> List<&2, U32>:
-  +n = U32.to_nat(w)
-  List.append(&2, U32, Con{U32.from_nat(Nat.mod(n, 256n)), Nil{}},
-    List.append(&2, U32, Con{U32.from_nat(Nat.mod(Nat.div(n, 256n), 256n)), Nil{}},
-      List.append(&2, U32, Con{U32.from_nat(Nat.mod(Nat.div(n, 65536n), 256n)), Nil{}},
-        Con{U32.from_nat(Nat.div(n, 16777216n)), Nil{}})))
+# Prepend one word's bytes in reverse order so the entire payload needs one reversal.
+def rev_word(+w: U32, acc: List<&2, U32>) -> List<&2, U32>:
+  Con{U32.shrn(w, 24n),
+    Con{U32.and(U32.shrn(w, 16n), 255),
+      Con{U32.and(U32.shrn(w, 8n), 255), Con{U32.and(w, 255), acc}}}}
 
 # eight little-endian bytes of a length below 2^32
 def len8(+l: Nat) -> List<&2, U32>:
-  List.append(&2, U32, le4(U32.from_nat(l)), Con{0, Con{0, Con{0, Con{0, Nil{}}}}})
+  List.reverse(&2, U32, Con{0, Con{0, Con{0, Con{0, rev_word(U32.from_nat(l), Nil{})}}}})
 
-# the cells of xs as little-endian F32 bytes, appended to acc
+# the cells of xs prepended to the reversed payload
 def data_of(xs: List<&2, F32>, +acc: List<&2, U32>) -> List<&2, U32>:
   match xs:
     case Nil{}:
       acc
     case Con{+x, t}:
-      data_of(t, List.append(&2, U32, acc, le4(T.bits(x))))
+      data_of(t, rev_word(T.bits(x), acc))
 
 def cat(xs: List<String>, +acc: String) -> String:
   match xs:
@@ -124,7 +124,7 @@ def save2(path: String, p: PK) -> IO(Unit):
   match p:
     case PK{+js, +bs, +off}:
       +h = pad(String.append("{", String.append(js, "}")))
-      save3(path, h, String.length(h), bs)
+      save3(path, h, String.length(h), List.reverse(&2, U32, bs))
 
 def save(path: String, es: List<TE>) -> IO(Unit):
   do IO<Unit>:

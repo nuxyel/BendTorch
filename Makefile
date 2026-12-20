@@ -61,7 +61,7 @@ build-%:
 
 # make check's tests, one target each, so that scripts/affected.py can run those a change reads; make check runs
 # them all, in this order, after building every demo
-CHECKS := check-infra check-cfg check-reader check-safetensors check-ops check-convtranspose1d check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
+CHECKS := check-infra check-cfg check-reader check-safetensors check-save check-ops check-convtranspose1d check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
 .PHONY: $(CHECKS)
 
 check: laws build $(CHECKS)  ## the laws, then every layer, the tensor operations, the MLP, MNIST, the tiny Llama and a SmolLM2-sized block against PyTorch
