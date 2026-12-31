@@ -300,6 +300,13 @@ which `scripts/smol.sh` writes with the stack) and the final norm. `smol loss <m
 bits as `init.bin`, and `smol train <steps> <model.safetensors>` the same steps (`make smol`). On SmolLM2-1.7B the loss
 from the real weights peaks at 10.1 GB instead of 18.1.
 
+For export from a checkout, `torch/save.bend` provides `save(path, tensors)`.
+Each `TE{name, shape, n, xs}` supplies a distinct ASCII state-dict name (without
+quotes, backslashes, or control characters), a JSON shape, the cell count, and
+row-major F32 cells. The writer preserves the supplied order and keeps the
+payload as a list of bytes in memory. `make check-save` reads it with Python
+`safetensors` and checks the F32 words and the file offsets.
+
 A checkpoint has no header; the caller supplies the same model and optimizer configuration on restore. Its layout is:
 
 | Optimizer | F32 values in order |
