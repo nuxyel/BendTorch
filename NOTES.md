@@ -2909,3 +2909,17 @@ runs it after the merge, and `docs/limitations.md` says so.
   `0x9002be0d1d41f9332b25b858637fff0a`, `bendtorch-load@3.0.0.0` `0x41446d65a1c9f1eecfd2cbc3dca2b22c`. Each on the first
   try; the four import together from a clean folder.
 - GitHub release v3.0.0.
+
+## Five PRs from Adeer: Conv2d without `Nat.div`, three benches, a safetensors writer (2026-12-31)
+
+- Merged #52, #54, #53, #57 and #58, in that order. The conflicts were only in the Makefile's lists (`DEMOS`, `.PHONY`,
+  `CHECKS`); each took both sides. #55 (gradcheck) waits: its Conv2d mutant edits `c2_go`, which since #54 is the
+  reference walk and no longer what the layer runs.
+- `make check` on the merged tree: green, 9m40s. `make mutate` was not rerun on it; the last full run was on #54 at
+  0c04d4e.
+- #54 with #52's harness, 8 forwards of `demo/bench_conv2d.bend`, on 96f75f0 (before) and on the merged tree (after),
+  alternated, median of five: 72 to 16 ms on one thread (par 0) and 72 to 17 ms on 16 (par 4). Against `F.conv2d` in
+  separate runs: 57.65x to 13.27x slower on one thread, 61.85x to 14.38x on 16. Not an idle machine (load about 1.6), so to
+  be repeated before any of it is published.
+- #58 pins `safetensors==0.8.0` in `reference/requirements.txt`: run `make setup` again. Which package ships
+  `torch/save.bend` is open.
