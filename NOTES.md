@@ -2923,3 +2923,11 @@ runs it after the merge, and `docs/limitations.md` says so.
   be repeated before any of it is published.
 - #58 pins `safetensors==0.8.0` in `reference/requirements.txt`: run `make setup` again. Which package ships
   `torch/save.bend` is open.
+
+## `save.bend` ships in the core package (2027-01-01)
+
+- My call: the safetensors writer goes into `bendtorch`, as `save.bend`, because it is plain Bend with no `@unsafe` and no
+  foreign code; in `bendtorch-load` it would bring the foreign reader to a program that only saves.
+- `scripts/package.sh` copies it, imports it from `package.bend` and builds `demo/save_test.bend` over the assembled
+  package: `scripts/package.sh bendtorch 3.1.0.0` is green, and PyTorch's reader gets every F32 word of the file. 3.1.0.0
+  was only the test's number; nothing is published.
