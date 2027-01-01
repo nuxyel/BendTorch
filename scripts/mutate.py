@@ -184,8 +184,8 @@ MUTANTS = [
      "lnb_w(q, (j + 1 : U32), off, mu, r, ma, mb, Array.set(F32, dx, (off + j : U32), (((b * c : F32) - ma : F32) * r : F32))",
      GRADS, "caught"),
     ("gradcheck: Conv2d scatter ignores padding", "torch/main.bend",
-     "        add_if(Bool.and(Nat.is_lt(pos, Nat.mul(n, per)), p_ok(i, oy, ox, h, w, k, p, s)),",
-     "        add_if(Nat.is_lt(pos, Nat.mul(n, per)),", GRADS, "caught"),
+     "        c2_read(Bool.and(Bool.and(Nat.is_le(p, yy), Nat.is_lt(Nat.sub(yy, p), h)),",
+     "        c2_read(Bool.and(Bool.and(True{}, Nat.is_lt(Nat.sub(yy, p), h)),", GRADS, "caught"),
     ("gradcheck: attention input gradient drops the softmax row sum", "torch/main.bend",
      "      A2{p, Array.set(F32, g, idx, ((y * (d - s : F32) : F32) * sc : F32))}\n"
      "    case 1n+q Tuple{g, +d} Tuple{p, +y}:\n"
