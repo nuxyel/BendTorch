@@ -300,7 +300,7 @@ which `scripts/smol.sh` writes with the stack) and the final norm. `smol loss <m
 bits as `init.bin`, and `smol train <steps> <model.safetensors>` the same steps (`make smol`). On SmolLM2-1.7B the loss
 from the real weights peaks at 10.1 GB instead of 18.1.
 
-For export from a checkout, `torch/save.bend` provides `save(path, tensors)`.
+To export a model, `save.bend`, a file of the core package (plain Bend, no foreign code), provides `save(path, tensors)`.
 Each `TE{name, shape, n, xs}` supplies a distinct ASCII state-dict name (without
 quotes, backslashes, or control characters), a JSON shape, the cell count, and
 row-major F32 cells. The writer preserves the supplied order and keeps the
