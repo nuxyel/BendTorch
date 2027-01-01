@@ -2931,3 +2931,8 @@ runs it after the merge, and `docs/limitations.md` says so.
 - `scripts/package.sh` copies it, imports it from `package.bend` and builds `demo/save_test.bend` over the assembled
   package: `scripts/package.sh bendtorch 3.1.0.0` is green, and PyTorch's reader gets every F32 word of the file. 3.1.0.0
   was only the test's number; nothing is published.
+
+## `make mutate` after the five merges (2027-01-01)
+
+- On ffdf0ff (#52, #53, #54, #57 and #58 merged), Bend 2.0.40: 233 mutants, 233 as expected, 230 caught and 3 surviving
+  by design, none skipped. Run as six `--only` shards in separate copies of the tree, 35 minutes.
