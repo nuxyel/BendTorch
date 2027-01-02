@@ -7,7 +7,7 @@
 #   c3  n=2, t=8, g=2, cg=2, cog=3, k=3, p=1, s=2, d=2  (grouped + stride + dilation + padding, eff_k = 5, ts = 5, ot = 3)
 #   c4  n=1, t=9, g=4, cg=1, cog=1, k=7, p=3, s=1, d=1  (depthwise k=7, one channel per group)
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def vals(+left: Nat, +i: Nat) -> List<&2, F32>:

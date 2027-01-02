@@ -4,7 +4,7 @@
 # loaded back, and trained three steps under momentum and under Adam (MSE, from a nonzero gradient); "stack" is two
 # layers in Seq. reference/convtranspose1d_check.py checks every word.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 import ../torch/main.bend as L
 

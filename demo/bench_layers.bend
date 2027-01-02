@@ -5,7 +5,7 @@
 # Shapes: 512 rows x 576 channels for the norms; one batch of 8 sequences of
 # 64 positions, 4 KV heads and 4 query groups of 64 numbers for attention.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def ROWS() -> Nat: 4096n

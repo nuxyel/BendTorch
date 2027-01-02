@@ -6,7 +6,7 @@
 # w is 3x2, b is 1x3, both from ((i*7) mod 11 - 5)/4 at their own index (w from 0, b from 7), which
 # the twin reproduces. A 100,000-cell payload between them exercises the linear byte packing.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 import ../torch/save.bend as S
 

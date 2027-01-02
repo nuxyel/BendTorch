@@ -9,7 +9,7 @@
 # total is printed; reference/bench_conv2d.py does the same on the PyTorch side,
 # materializing its input and weight tensors per call as the loop here does.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def N() -> Nat: 4n
