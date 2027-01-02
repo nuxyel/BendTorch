@@ -2948,3 +2948,14 @@ runs it after the merge, and `docs/limitations.md` says so.
   were skipped there, since a copy did not see `../llama.bend/data`; with a link to it they ran, all caught.
 - `make package CORE=bendtorch VERSION=3.1.0.0`: every package test green, the tiny Llama's bits included.
 - #55 (each layer's backward against central differences) is not in this release: it waits on the changes I asked for.
+
+## v3.1.0 on BendHub (2027-01-02)
+
+- Release PR #60, its full CI run green (1 h 52 min; 3.0.0's took 58 min), merged as 9849520, tagged v3.1.0.
+- Published from `make package`'s folder at the merged content: `bendtorch@3.1.0.0`
+  `0xc9071e703a08e15b5d3e43b83de7a2e2`, `bendtorch-fast@3.1.0.0` `0x69b40da11e13ad885218fe3bb3d81f57`,
+  `bendtorch-gpu@3.1.0.0` `0x0a151fd880c6a51807601c5694260b4a`, `bendtorch-load@3.1.0.0`
+  `0x131ded39c0cb799d791e5b8c1e19a5be`.
+- From a folder outside the repository: the four import together, `demo/save_test.bend` on the published core writes a
+  file PyTorch reads word for word, and `demo/fast_test.bend` gives no difference between the core's bits and the fast lane's.
+- GitHub release v3.1.0. `Conv2d`'s gain from #54 still waits for an idle machine.
