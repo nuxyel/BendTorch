@@ -5,6 +5,39 @@ the packages are or in how they are used, MINOR for a new capability, PATCH for 
 four BendHub packages (`bendtorch`, `bendtorch-fast`, `bendtorch-gpu`, `bendtorch-load`) carry the release's number
 with a fourth digit (`2.0.0.0`). The engineering log behind each entry, measurement by measurement, is `NOTES.md`.
 
+## 3.1.0 (2027-01-02)
+
+A minor release: a trained model can be written as a safetensors file and loaded in PyTorch, and the convolutions'
+gathers and `MaxPool2d` walk their cells with counters instead of divisions. Nothing breaks, and every output of 3.0.0
+is the same (`bench/bits.txt`).
+
+- **Moving from 3.0.0**: the import lines, `3.0.0.0` to `3.1.0.0` in all four packages. A program that also imports
+  bend-ml's tensors moves to `bend-ml-tensor-array@0.1.22.1`, `bend-ml-tensor-fork@0.1.7.4` and
+  `bend-ml-tensor-gpu@0.1.5.5`, since Bend treats each version's `Mat` as its own type.
+
+### New
+
+- **`save.bend`, a safetensors writer** (#58, by @adeerkhan), in the core package: `save(path, tensors)` writes F32
+  tensors with their names and shapes, in plain Bend with no foreign code. `make check-save` loads the file with
+  PyTorch's `safetensors` and compares every word, name, shape and offset.
+
+### Faster
+
+- **Counters instead of `Nat.div`** (#54, by @adeerkhan) in `im2col`, `col2im`, `im2col1d`, `col2im1d` and `MaxPool2d`:
+  the same cells in the same order, without rebuilding each one's coordinates from a flat index.
+  `demo/counter_walk_test.bend` (`make check-counter-walks`) compares the new walks with the old ones, which stay in the
+  code as the reference. I have not measured it on an idle machine yet, so I give no figure.
+
+### Benchmarks
+
+- `make bench-conv2d` (#52) and `make bench-layers` (#53): the `Conv2d` forward, and the norms' and attention's, against
+  PyTorch, by split depth and thread count. The block's one-thread lane builds with `par` 0 (#57). All by @adeerkhan.
+
+### Dependencies
+
+- bend-ml-tensor-array 0.1.20.0 to 0.1.22.1, bend-ml-tensor-fork 0.1.7.1 to 0.1.7.4 and bend-ml-tensor-gpu 0.1.5.2 to
+  0.1.5.5: new laws, `Mat.reshape`, and `Mat.of_list` refusing a shape past 2^31 cells. The products keep their bits.
+
 ## 3.0.0 (2026-12-19)
 
 A major release, because two changes break how the package is used: `Layer` gains a ninth field, `init` (#50), and
