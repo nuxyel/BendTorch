@@ -6,7 +6,7 @@
 #   c1  1 x 2 x 5 x 5, k 3, s 2        (windows overlap by one row and column)
 #   c2  2 x 1 x 4 x 3, k 3, s 1        (every output overlaps its neighbours)
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def vals(+left: Nat, +i: Nat) -> List<&2, F32>:

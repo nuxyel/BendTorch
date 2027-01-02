@@ -6,7 +6,7 @@
 # line is a control: the same comparison on a P that is not zero past the diagonal, where the two must differ.
 # reference/triangle_check.py reads the lines.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 # a[i] = ((i·m + o) mod 1009) / 1009 - 0.5 for i = idx.., left + 1 of them

@@ -7,7 +7,7 @@
 # Each case prints y, dx and the gain's and bias's gradients as raw words; reference/instancenorm_check.py builds the
 # same tensors and compares with F.instance_norm and its autograd.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def vals(+left: Nat, +i: Nat) -> List<&2, F32>:

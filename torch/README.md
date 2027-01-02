@@ -75,12 +75,12 @@ not meet, does not compile ([`tests/`](../tests/)). Layers are passed as templat
 time, so `Seq`, `Fork`, `Both` and `Residual` compose any layers whose types meet, with no closure called twice and no
 cost at run time.
 
-- Bend: **2.0.40** · License: MIT · Depends on `bend-ml-tensor-array@0.1.20.0` (the matrices and their products) and
+- Bend: **2.0.40** · License: MIT · Depends on `bend-ml-tensor-array@0.1.22.1` (the matrices and their products) and
   `bend-ml-nat-lemmas@0.1.2.0`.
 - `bend PROOF.bend --verdict` (from the repository's root) → `ALL PROOFS CHECK`, with no `@unsafe`, no `?TODO` and no
   axioms.
-- On BendHub as `bendtorch@3.0.0.0`: `import bendtorch@3.0.0.0/main.bend as T`, and
-  `import bendtorch@3.0.0.0/tensor.bend as TT` for the general tensors (below); `fast.bend`, `gpu.bend` and `load.bend`
+- On BendHub as `bendtorch@3.1.0.0`: `import bendtorch@3.1.0.0/main.bend as T`, and
+  `import bendtorch@3.1.0.0/tensor.bend as TT` for the general tensors (below); `fast.bend`, `gpu.bend` and `load.bend`
   are the packages `bendtorch-fast`, `bendtorch-gpu` and `bendtorch-load`. The programs in `demo/` import the local copy
   (`import ../torch/main.bend as T`).
 
@@ -300,6 +300,13 @@ which `scripts/smol.sh` writes with the stack) and the final norm. `smol loss <m
 bits as `init.bin`, and `smol train <steps> <model.safetensors>` the same steps (`make smol`). On SmolLM2-1.7B the loss
 from the real weights peaks at 10.1 GB instead of 18.1.
 
+To export a model, `save.bend`, a file of the core package (plain Bend, no foreign code), provides `save(path, tensors)`.
+Each `TE{name, shape, n, xs}` supplies a distinct ASCII state-dict name (without
+quotes, backslashes, or control characters), a JSON shape, the cell count, and
+row-major F32 cells. The writer preserves the supplied order and keeps the
+payload as a list of bytes in memory. `make check-save` reads it with Python
+`safetensors` and checks the F32 words and the file offsets.
+
 A checkpoint has no header; the caller supplies the same model and optimizer configuration on restore. Its layout is:
 
 | Optimizer | F32 values in order |
@@ -324,7 +331,7 @@ A model is a layer. Its types are written once, in small defs, and the layers ar
 ```python
 import Base
 import ../torch/main.bend as T
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 
 # Linear(784, 128) -> ReLU on batches of 100 rows
 def Hidden() -> T.Layer<T.Two<T.Lin<784n, 128n>, Unit>, TA.Mat<100n, 784n>, TA.Mat<100n, 128n>, T.Two<TA.Mat<100n, 784n>, TA.Mat<100n, 128n>>>:
@@ -374,6 +381,11 @@ seven about linear maps (`seq_chain`, `fork_sum`, `both_sum` and `residual` thro
 about another model there, a sum as the tree of additions it makes. They say that the formulas of the backward pass are the right ones; whether the F32 code computes
 them to F32's precision is tested against PyTorch, not proved.
 
+The convolution gather and scatter laws below describe the division-based
+reference walks. `make check-counter-walks` compares those walks with the CPU
+counter implementations, and compares MaxPool2d's forward with the
+`mp_flat`-based walk, bit for bit on one and sixteen threads.
+
 | Law | What it says |
 |---|---|
 | `adjoint` | A linear layer computes `y = W·x` forward and `dx = Wᵀ·dy` backward. For every matrix `W` and vectors `dy` and `x`, `dy·(W·x) = (Wᵀ·dy)·x`: the backward pass is the *adjoint* of the forward pass. That equation is what makes `dx` the gradient of the loss with respect to `x` (if the loss changes by `dy·δy` when `y` moves by `δy`, it changes by `dx·δx` when `x` moves by `δx`). The proof goes row by row: each row `r` of `W` with its weight `dy[i]` gives `dy[i]·(r·x)` on one side and `(dy[i]·r)·x` on the other, and the sum of the weighted rows splits into the sum of their products with `x`. |
@@ -407,7 +419,7 @@ them to F32's precision is tested against PyTorch, not proved.
 | `gqa_head` | With `g` query heads per key/value head, query head `j·g + i` (`i < g`) reads key/value head `(j·g + i) / g = j`. The forward pass picks key/value head `hi / g` for query head `hi`; the backward pass adds the gradients of heads `j·g + 0 .. j·g + g - 1` into key/value head `j`. The law says these are the same groups. The proof is llama.bend's: `j·g` is `j` whole blocks of `g`, and `i < g` more numbers do not complete another one. |
 | `guard_nomom`, `guard_onemom`, `guard_twomom`, `guard_packed` | A step runs only under a configuration of its state's family. For every configuration and each kind of state (no buffers, one, two, two packed in BF16), the optimizer that `Opt.guard` hands the step is the configuration's own exactly when the configuration is of that kind (`OptCfg.kind`) and passes `OptCfg.ok`; otherwise it is the refused optimizer of the state's kind, every number NaN. So a learning rate or a family the state was not made for cannot run silently (#24). The proof takes the five configurations one by one; in each, both sides compute to the same optimizer. |
 | `block_sum` | `tree_sum` adds a row in passes: neighbours in pairs, an odd last cell carried up as it is, until one number is left. The GPU's loss kernels split the row into blocks of `2^p` cells instead: one leaf sums each block as a balanced tree of pairs, then the host runs `tree_sum`'s remaining passes over the block sums. When `2^p` divides the row, both make exactly the same additions: the same pairs, in the same order. `spec.bend` writes a sum as the tree of its additions over the cells' positions (`(0+1)+(2+3)` rather than a number), so the law holds for F32 as for any arithmetic, with nothing assumed about rounding. The proof: one pass over `2k` blocks of `2^p` cells pairs block `2j` with block `2j+1`, which is a block of `2^(p+1)` cells as the balanced tree builds it (an induction on `k`); so `p` passes over a row of `2^p·k` cells leave its `k` blocks (an induction on `p`, with `2^(p+1)·k = 2^p·2k`), and the passes after that are the same on both sides. It is why the mutant that shrinks the cross-entropy's GPU blocks to one cell survives: one cell divides every row. That the GPU code builds these trees is tested (the GPU layers give `main.bend`'s bits), not proved. |
-| `im2col_rows` | `im2col`'s gathered matrix has `n·oh·ow` rows and `c·k·k` columns, so the flat list behind the `Mat` holds `n·oh·ow·c·k·k` numbers, for every input, kernel, padding and stride. The proof follows `gather`: each step of its fuel conses one number onto the accumulator it carries, so its list is as long as the fuel it was given (`gather_len`), and `gl_out`'s reverse keeps the length (`rev_len`, itself an induction on the list with `1 + (a + b) = a + (1 + b)`). The fuel is split as `0`, `1` and `2 + rest` because a symbolic `1 + rest` does not tell `1` from `1 + rest`. |
+| `im2col_rows` | The `im2col_n` reference list holds `n·oh·ow·c·k·k` numbers, for `n·oh·ow` rows of `c·k·k` cells. The proof follows `gather`: each step of its fuel conses one number onto the accumulator it carries, so its list is as long as the fuel it was given (`gather_len`), and `gl_out`'s reverse keeps the length (`rev_len`, itself an induction on the list with `1 + (a + b) = a + (1 + b)`). The fuel is split as `0`, `1` and `2 + rest` because a symbolic `1 + rest` does not tell `1` from `1 + rest`. |
 | `conv_roundtrip` | With a 1 x 1 kernel, no padding and a stride of 1 a patch is one cell: `im2col` reads the image cell at the patch's own coordinates `(b, oy, ox, ch)`, and `col2im` writes that number back into it (its scatter is `p_src` itself). The proof is four facts: `i div 1 = i`, `i mod 1 = 0` (from `Nat.divmod.go`'s counting), `p_ch`, `p_ky` and `p_kx` of the slot, and `p_iy`/`p_ix` with no padding; the three components are then carried through the index arithmetic. The numbers at every kernel size are tested against PyTorch (`reference/im2col_check.py`). |
 | `conv_roundtrip_ks` | The round trip at stride `k`, not just at 1: with `s = k` and no padding, one gathered cell of a patch row is one image cell. Slot `(ch, ky, kx)` of output position `(oy, ox)` is image cell `(oy·k + ky, ox·k + kx)` of channel `ch`, so `im2col` reads the cell and `col2im` writes the gradient back into it (`p_src` both times). `ky < k` and `kx < k` are written as `k = 1 + ky + a` and `k = 1 + kx + b`, which is how the decode gets the bounds its division needs. The centre is `i = (p_ch·k + p_ky)·k + p_kx` (`i = (ch·k + ky)·k + kx`): `p_ch` is the whole `k·k` blocks in `i`, `p_ky`/`p_kx` are the inner quotient and remainder, each one step of `Nat.divmod.go`'s own block count (`div_blocks`) plus a rest (`go_blocks`); `p_iy`/`p_ix` are `oy·k + ky` and `ox·k + kx` with no padding. The arithmetic it rests on is `radix_bound` (`k·k = 1 + ((ky·k + kx) + (k·a + b))`) and `split_idx` (`(ch·k + ky)·k + kx = ch·k·k + (ky·k + kx)`). The numbers at `k = s = 1, 2, 3, 4` are tested against PyTorch (`reference/im2col_check.py`). |
 | `conv_roundtrip_window` | The round trip at **any** stride and padding, per cell. Slot `(ch, ky, kx)` of output position `(oy, ox)` reads image cell `(oy·s + ky - p, ox·s + kx - p)`, channel `ch`, so the gather and the scatter (`p_src` both times) name the same cell for every kernel, stride and padding — the UNet's `k = 3, s = 2, p = 1` among them. Four bounds are hypotheses, as decompositions: `k = 1 + ky + a`, `k = 1 + kx + b` (the window offsets), and `oy·s + ky = p + ty`, `ox·s + kx = p + tx` (the window row and column are inside the image; without them `p_iy`/`p_ix` truncate and `p_ok` is false, so nothing is read). The decode does not depend on `s` or `p` at all — it is the same `p_ch`/`p_ky`/`p_kx` — so this is `conv_roundtrip_ks`' proof with `sub0` replaced by `sub_self_add` (`(p + t) - p = t`); `conv_roundtrip_ks` is then an instance of it (`s = k`, `p = 0`), proved as that instance rather than by a second proof; `conv_roundtrip` (`k = 1`) states the same identity with the image coordinate given directly, so it stays its own proof. The numbers at `k = 3, p = 1, s = 1` and `s = 2` are exact against PyTorch (`reference/conv2d_check.py`, three shapes including the odd surplus). |

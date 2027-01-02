@@ -2,7 +2,7 @@
 export BEND_NO_TELEMETRY := 1
 export PATH := $(HOME)/.bend/bin:$(HOME)/.elan/bin:$(PATH)
 PY := reference/.venv/bin/python
-DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test convtranspose1d_probe conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul
+DEMOS := mlp_test init_test init_lanes_test ops_test mnist tiny_llama tiny_rt tensor_test imap_check fast_test gpu_test gpu_layers_test depth_check smol_block infra_test dtype_test tiny_mixed reader_test safetensors_test tiny_bf16opt loop_test fullattn_test fullattn_lane cfg_test convtranspose1d_probe conv1d_probe conv2d_probe conv2dnb_probe maxpool_probe im2col_probe counter_walk_test tile_probe rope2d_probe adaln_probe instancenorm_probe adain_probe accum_test accum_lanes triangle_probe bench_matmul save_test bench_layers bench_conv2d
 # torch/load.bend's defs that reach the foreign binary reader (bend-ml-binary-read@0.2.0.1): the list may change only on purpose
 LOAD_DEFS := read_go read_sized read read_f32_at read_bf16_at size weights train_read train St.read St.then St.fill tensors_from tensors piece safetensors
 # torch/gpu.bend's defs that rely on bend-ml-tensor-gpu's @unsafe Array.fork (its leaves do not: they are plain Bend)
@@ -23,7 +23,7 @@ LLAMA_BEND ?= ../llama.bend
 ST135 = $(LLAMA_BEND)/data/smollm2-135m/hf/model.safetensors
 FAST_DEFS := ph_leafs ph_mat opt_mat mat_step lin_step2 lin_step map zip Mat.dup Mat.sum2 lin_fwd lin_b2 lin_bwd LinearF linf_bwd LinearFirstF lnb_b2 LinearNBF acti_f3 ActIn SiLU add2_f Add2 mul2_f2 mul2_f mul2_b2 Mul2 Residual gn_fwd gn_b2 gn_bwd ln_step2 ln_step GroupNorm attn_fwd Attention Embedding Linear LinearFirst LinearNB
 
-.PHONY: setup data check-rts laws build check affected affected-check check-js reader bits mutate bench bench-matmul lint smol finetune smol-gen smol-gpu mutate-smol cuda-toolkit gpu mixed-long adamw16-long dw memory corpus bits-smol package own
+.PHONY: setup data check-rts laws build check affected affected-check check-js reader bits mutate bench bench-matmul bench-layers bench-conv2d lint smol finetune smol-gen smol-gpu mutate-smol cuda-toolkit gpu mixed-long adamw16-long dw memory corpus bits-smol package own
 
 setup:            ## install the pinned Bend and Lean if missing, create the Python venv
 	scripts/setup.sh
@@ -61,7 +61,7 @@ build-%:
 
 # make check's tests, one target each, so that scripts/affected.py can run those a change reads; make check runs
 # them all, in this order, after building every demo
-CHECKS := check-infra check-cfg check-reader check-safetensors check-ops check-convtranspose1d check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
+CHECKS := check-infra check-cfg check-reader check-safetensors check-save check-ops check-convtranspose1d check-conv1d check-conv2d check-conv2dnb check-maxpool2d check-im2col check-counter-walks check-triangle check-tile check-rope2d check-adaln check-instancenorm check-adain check-tensor check-imap check-mlp check-accum check-accum-lanes check-mnist check-tiny check-tiny-rt check-dtype check-tiny-mixed check-tiny-bf16opt check-block check-fast check-gpu-test check-gpu-layers check-fullattn check-fullattn-lane check-depth check-loop check-init check-init-lanes
 .PHONY: $(CHECKS)
 
 check: laws build $(CHECKS)  ## the laws, then every layer, the tensor operations, the MLP, MNIST, the tiny Llama and a SmolLM2-sized block against PyTorch
@@ -105,8 +105,15 @@ check-conv2dnb: build-conv2dnb_probe
 check-maxpool2d: build-maxpool_probe
 	$(PY) reference/maxpool_check.py .scratch/maxpool_probe
 
+check-save: build-save_test  ## the safetensors writer, loaded back by PyTorch
+	$(PY) reference/save_check.py .scratch/save_test
+
 check-im2col: build-im2col_probe
 	$(PY) reference/im2col_check.py .scratch/im2col_probe
+
+check-counter-walks: build-counter_walk_test
+	.scratch/counter_walk_test +RTS --threads 1 -RTS
+	.scratch/counter_walk_test +RTS --threads 16 -RTS
 
 check-tile: build-tile_probe
 	$(PY) reference/tile_check.py .scratch/tile_probe
@@ -278,8 +285,14 @@ affected:         ## what a change needs and why: the targets and mutants CI run
 affected-check:   ## the selection's own tests: each mutant's gate is seen to read its file, each gate is a target's test, a negative control
 	python3 scripts/affected.py self-check
 
+bench-layers: build-bench_layers  ## the norm and attention forward matrix against PyTorch
+	$(PY) reference/bench_layers.py .scratch/bench_layers
+
 bench-matmul: build-bench_matmul  ## the matmul size/split-depth matrix against PyTorch
 	$(PY) reference/bench_matmul.py .scratch/bench_matmul
+
+bench-conv2d: build-bench_conv2d  ## the Conv2d par/thread matrix against PyTorch
+	$(PY) reference/bench_conv2d.py .scratch/bench_conv2d
 
 bench:            ## MNIST epoch and tiny-Llama step times, Bend against PyTorch, on 1 and 16 threads (scripts/bench.sh)
 	scripts/bench.sh

@@ -4,7 +4,7 @@
 # expect: - observed : False{}
 import Base
 import ../torch/main.bend as T
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 
 def BadConv2d() -> T.Layer<T.Lin<1n, 1n>, TA.Mat<0n, 1n>, TA.Mat<6n, 1n>, TA.Mat<6n, 1n>>:
   T.Conv2d(1n, 1n, 1n, 1n, 0n, 2n, 1n, 0n, 0n, {==}, {==})

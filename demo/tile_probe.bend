@@ -2,7 +2,7 @@
 # backward sums the three copies of each image back into its row. Prints both as raw words;
 # reference/tile_check.py builds the same tensors and compares with repeat_interleave and its autograd.
 import Base
-import bend-ml-tensor-array@0.1.20.0/main.bend as TA
+import bend-ml-tensor-array@0.1.22.1/main.bend as TA
 import ../torch/main.bend as T
 
 def vals(+left: Nat, +i: Nat) -> List<&2, F32>:

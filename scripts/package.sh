@@ -7,7 +7,8 @@
 # <core> is the core's hub name (bendtorch, or bend-ml-torch); the others are <core>-fast, <core>-gpu and <core>-load.
 # Each package lands in <out>/<name>/ (default build/packages/):
 #
-#   <core>/        main.bend spec.bend tensor.bend dtype.bend LAWS.bend PROOF.bend package.bend LICENSE (SPDX line on top)
+#   <core>/        main.bend spec.bend tensor.bend dtype.bend save.bend LAWS.bend PROOF.bend package.bend LICENSE (SPDX
+#                  line on top)
 #                  laws, no @unsafe, no foreign code; package.bend is the entry to publish: --publish sends a file and
 #                  what it imports, so the entry imports every file (and the laws) for them to ship
 #   <core>-fast/   main.bend (torch/fast.bend) LICENSE    over bend-ml-tensor-fork (@unsafe in Base)
@@ -20,8 +21,8 @@
 #
 # Then, with the cross-package imports pointed at local copies (<out>-local/), it checks the core with --verdict,
 # checks each satellite, builds test programs over the assembled packages and compares them with the repository's:
-# fast_test and gpu_test (main.bend's bits), infra_test and dtype_test (their PyTorch tests), the tiny Llama's
-# training (bench/bits.txt's digest).
+# fast_test and gpu_test (main.bend's bits), infra_test, dtype_test and save_test (their PyTorch tests), the tiny
+# Llama's training (bench/bits.txt's digest).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BEND_NO_TELEMETRY=1 PATH="$HOME/.bend/bin:$PATH"
@@ -41,17 +42,18 @@ rm -rf "$OUT" "$LOCAL"
 mkdir -p "$OUT/$CORE" "$OUT/$CORE-fast" "$OUT/$CORE-gpu" "$OUT/$CORE-load"
 
 # the core: its files as they are; the laws with their imports moved up one folder
-for f in main spec tensor dtype; do cp torch/$f.bend "$OUT/$CORE/$f.bend"; done
+for f in main spec tensor dtype save; do cp torch/$f.bend "$OUT/$CORE/$f.bend"; done
 for f in LAWS PROOF; do sed 's|^import \./torch/\([a-z]*\)\.bend as |import ./\1.bend as |' $f.bend > "$OUT/$CORE/$f.bend"; done
 cat > "$OUT/$CORE/package.bend" <<'EOF'
 # The entry to publish: `bend package.bend --publish <name>@<version>` sends this file and everything it imports, so
 # every file of the package and its laws are here. Import the files themselves: <name>@<version>/main.bend, spec.bend,
-# tensor.bend, dtype.bend.
+# tensor.bend, dtype.bend, save.bend.
 import Base
 import ./main.bend as T
 import ./spec.bend as Spec
 import ./tensor.bend as TT
 import ./dtype.bend as D
+import ./save.bend as S
 import ./LAWS.bend as Laws
 import ./PROOF.bend as Proof
 EOF
@@ -63,7 +65,7 @@ done
 for p in "$CORE" "$CORE-fast" "$CORE-gpu" "$CORE-load"; do { echo "SPDX-License-Identifier: MIT"; echo; cat LICENSE; } > "$OUT/$p/LICENSE"; done
 
 # only import lines changed
-for f in main spec tensor dtype; do cmp -s torch/$f.bend "$OUT/$CORE/$f.bend" || fail "$f.bend changed"; done
+for f in main spec tensor dtype save; do cmp -s torch/$f.bend "$OUT/$CORE/$f.bend" || fail "$f.bend changed"; done
 for f in LAWS PROOF; do
   diff <(grep -v '^import ' $f.bend) <(grep -v '^import ' "$OUT/$CORE/$f.bend") > /dev/null || fail "$f.bend changed beyond its imports"
 done
@@ -118,12 +120,12 @@ T=$LOCAL/tests
 mkdir -p "$T" .scratch
 over() {  # demo/$1.bend with its torch/ imports pointed at the local packages
   sed -e "s|^import \.\./torch/main\.bend as |import ../$CORE/main.bend as |" \
-      -e "s|^import \.\./torch/dtype\.bend as |import ../$CORE/dtype.bend as |" \
+      -e "s#^import \.\./torch/\(dtype\|save\)\.bend as #import ../$CORE/\1.bend as #" \
       -e "s#^import \.\./torch/\(fast\|gpu\|load\)\.bend as #import ../$CORE-\1/main.bend as #" demo/$1.bend > "$T/$1.bend"
   ! grep -q '^import \.\./torch/' "$T/$1.bend" || fail "demo/$1.bend has a torch/ import left"
   bend "$T/$1.bend" -o "$T/$1" > /dev/null || fail "demo/$1.bend does not build over the packages"
 }
-for d in fast_test gpu_test infra_test dtype_test tiny_llama; do over $d; done
+for d in fast_test gpu_test infra_test dtype_test save_test tiny_llama; do over $d; done
 for t in 1 16; do
   test "$("$T/fast_test" +RTS --threads $t -RTS | tr '\n' ' ')" = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 " || fail "fast_test differs ($t threads)"
   test "$("$T/gpu_test" +RTS --threads $t -RTS | tr '\n' ' ')" = "0 0 0 0 0 0 0 0 " || fail "gpu_test differs ($t CPU threads)"
@@ -131,7 +133,8 @@ done
 echo "package: $CORE-fast's and $CORE-gpu's layers give the core's bits (1 and 16 threads)"
 $PY reference/test_infra.py "$T/infra_test" > "$T/infra.txt" || { cat "$T/infra.txt"; fail "test_infra fails over the packages"; }
 $PY reference/test_dtype.py "$T/dtype_test" > "$T/dtype.txt" || { cat "$T/dtype.txt"; fail "test_dtype fails over the packages"; }
-echo "package: test_infra and test_dtype pass over the packages"
+$PY reference/save_check.py "$T/save_test" > "$T/save.txt" || { cat "$T/save.txt"; fail "save_check fails over the packages"; }
+echo "package: test_infra, test_dtype and save_check pass over the packages"
 digest() { sed -E 's/ train_seconds=[0-9.]+//' | sha256sum | cut -c1-16; }
 for t in 1 16; do
   want=$(sed -n "s/^tiny_llama train 50, $t threads: //p" bench/bits.txt)
