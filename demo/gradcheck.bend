@@ -51,20 +51,24 @@ def cell_of(+j: Nat, xs: List<&2, F32>) -> F32:
     case _ Nil{}:
       0.0
 
+# d replaces the running maximum m; a NaN d does too, and then stays
+def worse(+d: F32, +m: F32) -> Bool:
+  Bool.or(Bool.not(F32.is_eq(d, d)), F32.is_gt(d, m))
+
 type AE is Type:
   AE{a: F32, r: F32}
 
 def errs(xs: List<&2, F32>, ys: List<&2, F32>, +ma: F32, +mr: F32) -> AE:
   match xs ys:
-    case Nil{} _:
+    case Nil{} Nil{}:
       AE{ma, mr}
     case Con{x, t} Con{+y, u}:
       +d0 = (x - y : F32)
       +d = absf(F32.is_lt(d0, 0.0), d0)
       +q = (d / (absf(F32.is_lt(y, 0.0), y) + 1.0) : F32)
-      errs(t, u, maxf(F32.is_gt(d, ma), d, ma), maxf(F32.is_gt(q, mr), q, mr))
-    case _ Nil{}:
-      AE{ma, mr}
+      errs(t, u, maxf(worse(d, ma), d, ma), maxf(worse(q, mr), q, mr))
+    case _ _:
+      AE{1.0, 1.0}
 
 def show_dx(+name: String, e: AE) -> IO(Unit):
   match e:
@@ -745,7 +749,7 @@ def at_nxj(+j: Nat) -> F32:
 
 def at_bwd() -> T.Bwd<Unit, AXA()>:
   T.Layer.bwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{},
-    at_st(T.Layer.fwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{}, at_of(0n, 0.0))),
+    at_st(T.Layer.fwd(Unit, AXA(), AQ(), T.AttnS, at_l(), Unit{}, at_of(0n, at_cell(0n)))),
     TA.Mat.from_list(at_n(), at_w(), at_dl()), Unit{})
 
 def flat3(x: AXA()) -> List<&2, F32>:
