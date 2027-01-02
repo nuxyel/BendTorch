@@ -2936,3 +2936,15 @@ runs it after the merge, and `docs/limitations.md` says so.
 
 - On ffdf0ff (#52, #53, #54, #57 and #58 merged), Bend 2.0.40: 233 mutants, 233 as expected, 230 caught and 3 surviving
   by design, none skipped. Run as six `--only` shards in separate copies of the tree, 35 minutes.
+
+## tensor-array 0.1.22.1, tensor-fork 0.1.7.4, tensor-gpu 0.1.5.5, and 3.1.0's gates (2027-01-02)
+
+- Every import moves from tensor-array 0.1.20.0, tensor-fork 0.1.7.1 and tensor-gpu 0.1.5.2. What changes under
+  BendTorch is `Mat.of_list` refusing a shape past 2^31 cells, `Mat.reshape` and new laws; the products keep their bits.
+- Gates on 37de123, a machine in use (bits and pass/fail only, no timings): `make check bits corpus check-js reader`,
+  `make gpu`, `smol`, `smol-gpu`, `bits-smol`: all green, `bench/bits.txt`'s outputs identical. `make mutate`: 233
+  mutants, 233 as expected, 230 caught and 3 surviving by design. `make mutate-smol`: 6 of 6 as expected.
+- `make mutate` ran as six `--only` shards in copies of the tree, in about 25 minutes. The three "piece by piece" mutants
+  were skipped there, since a copy did not see `../llama.bend/data`; with a link to it they ran, all caught.
+- `make package CORE=bendtorch VERSION=3.1.0.0`: every package test green, the tiny Llama's bits included.
+- #55 (each layer's backward against central differences) is not in this release: it waits on the changes I asked for.
